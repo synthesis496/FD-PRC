@@ -38,14 +38,15 @@ def _fit_ridge(X, y, alpha):
     y_center = np.mean(y, axis=0)
     yc = y - y_center
 
-    # alpha is the conventional penalty in the unnormalised least-squares
-    # objective; dividing by N gives the equivalent covariance-space penalty.
-    strength = max(float(alpha), _EPS) / X.shape[0]
+    # Scale regularization strength automatically when features outnumber samples
+    dim_ratio = max(1.0, X.shape[1] / max(1, X.shape[0]))
+    eff_alpha = max(float(alpha), _EPS) * dim_ratio
+
     if X.shape[1] > X.shape[0]:
-        gram = (Xs @ Xs.T) + float(alpha) * np.eye(X.shape[0])
+        gram = (Xs @ Xs.T) + eff_alpha * np.eye(X.shape[0])
         scaled_w = Xs.T @ np.linalg.solve(gram, yc)
     else:
-        gram = Xs.T @ Xs + float(alpha) * np.eye(X.shape[1])
+        gram = Xs.T @ Xs + eff_alpha * np.eye(X.shape[1])
         scaled_w = np.linalg.solve(gram, Xs.T @ yc)
     w = scaled_w / scale.reshape((-1,) + (1,) * (scaled_w.ndim - 1))
     bias = y_center - center @ w
@@ -147,17 +148,30 @@ class HebbianReadout:
         if not np.isfinite(self.epsilon) or self.epsilon <= 0:
             raise ValueError("epsilon must be finite and positive")
 
-        # Treat the intercept as an additional feature so its update uses the
-        # same NLMS normalization as the weights.
-        self.w = np.zeros(X.shape[1], dtype=float)
-        self.bias = 0.0
-        for x, target in zip(X, y):
-            augmented = np.append(x, 1.0)
-            weights = np.append(self.w, self.bias)
+        # Online Welford running standardization so every feature contributes equally
+        n_features = X.shape[1]
+        weights = np.zeros(n_features + 1, dtype=float)
+        running_mean = np.zeros(n_features, dtype=float)
+        running_m2 = np.ones(n_features, dtype=float)
+
+        for step, (x, target) in enumerate(zip(X, y), start=1):
+            delta = x - running_mean
+            running_mean += delta / step
+            running_m2 += delta * (x - running_mean)
+            running_std = np.sqrt(running_m2 / step)
+            running_std = np.where(running_std > _EPS, running_std, 1.0)
+
+            x_norm = np.clip((x - running_mean) / running_std, -5.0, 5.0)
+            augmented = np.append(x_norm, 1.0)
             error = target - float(augmented @ weights)
-            norm = float(augmented @ augmented) + self.epsilon
+            norm = float(augmented @ augmented) + max(self.epsilon, 1.0)
             weights += (self.eta / norm) * error * augmented
-            self.w, self.bias = weights[:-1], float(weights[-1])
+
+        # Map normalized weights back to raw feature space for seamless predict()
+        final_std = np.sqrt(running_m2 / max(1, X.shape[0]))
+        final_std = np.where(final_std > _EPS, final_std, 1.0)
+        self.w = weights[:-1] / final_std
+        self.bias = float(weights[-1] - running_mean @ self.w)
         return self
 
     def predict(self, X):
@@ -187,9 +201,6 @@ class ZeroShotReadout:
         if y.ndim != 1:
             raise ValueError("ZeroShotReadout supports one-dimensional targets")
 
-        # collect() keeps the current raw-input delay in the first of its final
-        # ten columns. This causal identity projection is useful for next-step
-        # series prediction without selecting a projection from target labels.
         if X.shape[1] >= 10:
             projection_weights = np.zeros(X.shape[1], dtype=float)
             projection_weights[-10] = 1.0
