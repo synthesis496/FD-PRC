@@ -12,11 +12,14 @@ from fdprc.reservoir import (
 
 
 def test_fibonacci_cache_is_valid_and_converges_to_phi():
-    """Cache should be positive, increasing, and approach the golden ratio."""
+    """Cache should follow Fibonacci values and approach the golden ratio."""
     assert FIB_CACHE.ndim == 1
     assert len(FIB_CACHE) > 10
     assert np.all(FIB_CACHE > 0)
-    assert np.all(np.diff(FIB_CACHE) > 0)
+    # The canonical sequence begins 1, 1, so only later entries increase strictly.
+    assert FIB_CACHE[0] == FIB_CACHE[1] == 1
+    assert np.all(np.diff(FIB_CACHE)[1:] > 0)
+    assert np.array_equal(FIB_CACHE[2:], FIB_CACHE[:-2] + FIB_CACHE[1:-1])
 
     ratios = FIB_CACHE[1:].astype(float) / FIB_CACHE[:-1].astype(float)
     phi = (1.0 + np.sqrt(5.0)) / 2.0
@@ -41,6 +44,7 @@ def test_reservoir_state_remains_normalized_after_steps():
     reservoir = FDReservoir(seed=42)
     for index, value in enumerate(np.linspace(-1.0, 1.0, 100)):
         reservoir.step(float(value), index)
+        assert reservoir.psi.shape == (reservoir.dim,)
         assert np.isfinite(reservoir.psi).all()
         assert np.isclose(np.linalg.norm(reservoir.psi), 1.0, atol=1e-9)
 
