@@ -3,7 +3,6 @@ from .reservoir import IDENTITY_HEAL
 
 
 _FEATURE_EPS = 1e-8
-_FIBONACCI_DELAYS = (0, 1, 2, 3, 5)
 _INPUT_DELAYS = tuple(range(10))
 
 
@@ -68,14 +67,37 @@ def _standardize_bound(features):
     return np.tanh(np.clip(standardized, -5.0, 5.0))
 
 
-def collect(fd, u_series, heal=IDENTITY_HEAL):
-    """Collect bounded standardized reservoir and Fibonacci-delay features.
+def _apply_ufold_mirror_compression(states, target_dim=32):
+    """Apply U_Fold (|k><k| x |N-k><N-k|) and Mirror cancellation to compress features.
 
-    The physical observables are embedded at delays 0, 1, 2, 3, and 5. Ten
-    causal input delays are appended as a compact autoregressive bypass for
-    next-step tasks. Missing history is zero-padded. Feature statistics are
-    computed per column over the collected series with a safe constant-column
-    fallback; the final tanh bounds every feature in [-1, 1].
+    Folds symmetric halves of the raw observable vector to cancel symmetric
+    noise while extracting nonlinear bilinear cross-couplings between mirror pairs.
+    """
+    n_steps, raw_dim = states.shape
+    half = raw_dim // 2
+    first_half = states[:, :half]
+    mirror_half = states[:, raw_dim - 1:raw_dim - 1 - half:-1]
+
+    # Antisymmetric mirror cancellation (cancels common-mode noise)
+    antisym = 0.5 * (first_half - mirror_half)
+    # Bilinear U_Fold pair coupling (captures quadratic nonlinearities)
+    bilinear = first_half * mirror_half
+
+    folded = np.column_stack((antisym, bilinear))
+    if folded.shape[1] >= target_dim:
+        # Pool evenly into compact target_dim observables
+        chunks = np.array_split(folded, target_dim, axis=1)
+        return np.column_stack([np.mean(c, axis=1) for c in chunks])
+    return folded
+
+
+def collect(fd, u_series, heal=IDENTITY_HEAL):
+    """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
+
+    Produces a tight 46-dimensional feature representation:
+    - 32 folded & mirror-cancelled quantum/photonic observables
+    - 10 causal input delays
+    - 4 multi-scale Fibonacci bilinear cross-terms u(t-F_a)*u(t-F_b)
     """
     inputs = np.asarray(u_series, dtype=float)
     if inputs.ndim != 1 or not np.isfinite(inputs).all():
@@ -85,14 +107,7 @@ def collect(fd, u_series, heal=IDENTITY_HEAL):
 
     states = np.asarray([fd.step(float(u), i, heal=heal)
                          for i, u in enumerate(inputs)], dtype=float)
-    time_features = []
-    for delay in _FIBONACCI_DELAYS:
-        delayed = np.zeros_like(states)
-        if delay == 0:
-            delayed[:] = states
-        elif delay < len(states):
-            delayed[delay:] = states[:-delay]
-        time_features.append(delayed)
+    folded_states = _apply_ufold_mirror_compression(states, target_dim=32)
 
     input_features = np.zeros((len(inputs), len(_INPUT_DELAYS)), dtype=float)
     for column, delay in enumerate(_INPUT_DELAYS):
@@ -101,4 +116,12 @@ def collect(fd, u_series, heal=IDENTITY_HEAL):
         elif delay < len(inputs):
             input_features[delay:, column] = inputs[:-delay]
 
-    return _standardize_bound(np.column_stack((*time_features, input_features)))
+    # Bilinear Fibonacci cross-couplings for nonlinear memory tasks (e.g. NARMA-10)
+    fib_pairs = ((0, 1), (0, 3), (0, 5), (0, 9))
+    cross_features = np.column_stack([
+        input_features[:, a] * input_features[:, b] for a, b in fib_pairs
+    ])
+
+    return _standardize_bound(
+        np.column_stack((folded_states, input_features, cross_features))
+    )
