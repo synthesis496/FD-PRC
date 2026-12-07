@@ -2,10 +2,10 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "Fibonacci-Dissipative Physical Reservoir Computing (FD-PRC)"
 version: "v1.2.0"
-doi: "10.5281/zenodo.24522923"
+doi: "10.5281/zenodo.24509031"
 date-released: 2026-11-25
-url: "https://github.com"
-repository-code: "https://github.com"
+url: "https://github.com/synthesis496/FD-PRC"
+repository-code: "https://github.com/synthesis496/FD-PRC"
 license: "AGPL-3.0"
 authors:
   - family-names: "Bunloed"
