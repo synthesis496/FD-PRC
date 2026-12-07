@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 
-_EPS = 1e-8
+_EPS = 0.05
 
 
 def _feature_matrix(X):
