@@ -1,6 +1,6 @@
 # FD-PRC Benchmark Results
 
-_Last updated automatically by GitHub Actions on 2026-12-07 12:30:56 UTC_
+_Last updated automatically by GitHub Actions on $(date -u +'%Y-%m-%d %H:%M:%S UTC')_
 
 ```text
 NRMSE (RMSE / test-target standard deviation; lower is better)
