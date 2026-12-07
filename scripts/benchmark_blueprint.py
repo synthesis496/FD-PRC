@@ -1,6 +1,5 @@
 """Benchmark FD-PRC and a standard ESN on noisy chaotic tasks."""
 
-from pathlib import Path
 import numpy as np
 
 from fdprc.data import collect, mackey_glass, narma10
@@ -43,9 +42,17 @@ def next_step_split(features, target, few_shot=30):
     return X[:split], y[:split], X[split:], y[split:], few_shot
 
 
+def nrmse(y, yh):
+    """RMSE normalized by target standard deviation (lower is better)."""
+    scale = float(np.std(y))
+    if scale <= 1e-12:
+        return float("inf")
+    return rmse(y, yh) / scale
+
+
 def evaluate_model(model, X_train, y_train, X_test, y_test):
     model.fit(X_train, y_train)
-    return rmse(y_test, model.predict(X_test))
+    return nrmse(y_test, model.predict(X_test))
 
 
 def benchmark_task(name, u):
@@ -53,20 +60,20 @@ def benchmark_task(name, u):
     rng = np.random.default_rng(123)
     u += 0.05 * rng.standard_normal(len(u))
 
-    fd = FDReservoir(n_qudits=8, d=4, seed=123)
+    fd = FDReservoir(n_qudits=8, d=4, input_scale=0.25,
+                     spectral_radius=0.95, seed=123)
     healing = HealingLayer(fd.psi.copy(), gamma_heal=0.08)
     fd_features = collect(fd, u, heal=healing)
     esn_features = collect_esn(u, dim=fd_features.shape[1] // 2, seed=123)
 
     Xtr, ytr, Xte, yte, few = next_step_split(fd_features, u)
-
     fd_zero = evaluate_model(ZeroShotReadout(seed=123), Xtr, ytr, Xte, yte)
-    fd_hebbian = evaluate_model(HebbianReadout(eta=1e-4), Xtr, ytr, Xte, yte)
-    fd_few = evaluate_model(RidgeReadout(alpha=1e-4), Xtr[:few], ytr[:few], Xte, yte)
+    fd_hebbian = evaluate_model(HebbianReadout(eta=0.5), Xtr, ytr, Xte, yte)
+    fd_few = evaluate_model(RidgeReadout(), Xtr[:few], ytr[:few], Xte, yte)
 
     ex, ey, exte, eyte, _ = next_step_split(esn_features, u)
     esn_zero = evaluate_model(ZeroShotReadout(seed=123), ex, ey, exte, eyte)
-    esn_few = evaluate_model(RidgeReadout(alpha=1e-4), ex[:few], ey[:few], exte, eyte)
+    esn_few = evaluate_model(RidgeReadout(), ex[:few], ey[:few], exte, eyte)
 
     return {
         "task": name,
@@ -79,7 +86,7 @@ def benchmark_task(name, u):
 
 
 def print_comparison_table(results):
-    """Print aligned RMSE columns with an explicit table header and rules."""
+    """Print aligned NRMSE columns."""
     columns = (
         "task",
         "FD-PRC Zero-Shot",
@@ -103,7 +110,7 @@ def print_comparison_table(results):
     format_row = lambda row: "| " + " | ".join(value.ljust(widths[i]) for i, value in enumerate(row)) + " |"
     rule = "+-" + "-+-".join("-" * width for width in widths) + "-+"
 
-    print("RMSE (lower is better)")
+    print("NRMSE (RMSE / test-target standard deviation; lower is better)")
     print(rule)
     print(format_row(columns))
     print(rule)

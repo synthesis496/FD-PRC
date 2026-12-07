@@ -24,10 +24,6 @@ def fibonacci_word(n, chars=("A", "B")):
     a, b = chars
     word = a
     while len(word) < n:
-        # A must expand to two characters. The previous one-character
-        # substitution kept the word at length two forever ("AB" <-> "BA").
-        # Truncating each generation is safe because only a prefix is needed,
-        # and prevents building much more than the requested output.
         word = "".join((a + b) if ch == a else a for ch in word)[:n]
     return word
 
@@ -41,7 +37,25 @@ IDENTITY_HEAL = IdentityHeal()
 
 
 class FDReservoir:
-    def __init__(self, n_qudits=8, d=4, gamma=0.35, a=-0.05, beta=PHI, mu=0.0, seed=42):
+    """Fibonacci-driven physical reservoir with online-conditioned inputs.
+
+    ``spectral_radius`` controls the retained state amplitude, while the
+    Fibonacci delay bank supplies a compact multi-timescale input memory.
+    Input normalization is causal: only samples observed up to the current
+    step contribute to its running mean and variance.
+    """
+
+    def __init__(self, n_qudits=8, d=4, gamma=0.35, a=-0.05, beta=PHI,
+                 mu=0.0, seed=42, input_scale=0.25, spectral_radius=0.95,
+                 delay_taps=(1, 2, 3, 5, 8, 13)):
+        if not np.isfinite(input_scale) or input_scale < 0:
+            raise ValueError("input_scale must be finite and non-negative")
+        if not np.isfinite(spectral_radius) or not 0 <= spectral_radius <= 1:
+            raise ValueError("spectral_radius must be finite and between 0 and 1")
+        taps = tuple(int(tap) for tap in delay_taps)
+        if any(tap < 1 for tap in taps):
+            raise ValueError("delay_taps must contain positive integers")
+
         self.n = n_qudits
         self.d = d
         self.dim = n_qudits * d
@@ -49,12 +63,43 @@ class FDReservoir:
         self.a = a
         self.beta = beta
         self.mu = mu
+        self.input_scale = float(input_scale)
+        self.spectral_radius = float(spectral_radius)
+        self.delay_taps = taps
+        self._input_count = 0
+        self._input_mean = 0.0
+        self._input_m2 = 0.0
+        self._input_history = []
 
         rng = np.random.default_rng(seed)
         self.w_in = (rng.standard_normal(self.dim) + 1j * rng.standard_normal(self.dim)) * 0.5
 
         psi = rng.standard_normal(self.dim) + 1j * rng.standard_normal(self.dim)
         self.psi = psi / (np.linalg.norm(psi) + 1e-12)
+
+    def _condition_input(self, u):
+        """Causally standardize an input and combine Fibonacci delay taps."""
+        u = float(u)
+        if not np.isfinite(u):
+            raise ValueError("u must be finite")
+        self._input_count += 1
+        delta = u - self._input_mean
+        self._input_mean += delta / self._input_count
+        self._input_m2 += delta * (u - self._input_mean)
+        variance = self._input_m2 / max(self._input_count - 1, 1)
+        z = (u - self._input_mean) / np.sqrt(max(variance, 1e-8))
+        z = float(np.clip(z, -5.0, 5.0))
+        self._input_history.append(z)
+
+        values = [z]
+        weights = [1.0]
+        for rank, delay in enumerate(self.delay_taps, start=1):
+            if len(self._input_history) > delay:
+                values.append(self._input_history[-1 - delay])
+                # Recent taps matter more; Fibonacci spacing still reaches
+                # farther back without allowing old values to dominate.
+                weights.append(1.0 / (rank + 1))
+        return float(np.average(values, weights=weights))
 
     def _fib_time(self, t_idx):
         """Quasi-periodic Fibonacci-word timing with golden-ratio folding."""
@@ -82,8 +127,7 @@ class FDReservoir:
 
     def _structural_cancel(self, s):
         """Apply (I + M) cancellation and remove the symmetric component."""
-        mirror = self._mirror_op(s)
-        return s + mirror
+        return s + self._mirror_op(s)
 
     def _limit_cycle_map(self, z, t_self_similar):
         mag = np.tanh(np.abs(z))
@@ -100,7 +144,8 @@ class FDReservoir:
 
     def step(self, u, t_idx, dt=0.1, heal=IDENTITY_HEAL):
         t_sim = self._fib_time(t_idx)
-        drive = u * self.w_in * np.exp(1j * 2.0 * np.pi * t_sim)
+        conditioned_u = self._condition_input(u) * self.input_scale
+        drive = conditioned_u * self.w_in * np.exp(1j * 2.0 * np.pi * t_sim)
 
         m_op = self._mirror_op(self.psi)
         d_psi = -1j * dt * (t_sim * m_op * self.psi) + drive
@@ -108,7 +153,7 @@ class FDReservoir:
         psi_bound = self._limit_cycle_map(self.psi + d_psi, t_sim)
         psi_cand = self.mu - psi_bound
 
-        leak = np.exp(-self.gamma * dt)
+        leak = np.exp(-self.gamma * dt) * self.spectral_radius
         self.psi = (1.0 - leak) * self.psi + leak * psi_cand
         norm = np.linalg.norm(self.psi)
         self.psi = self.psi / norm if norm > 1e-12 else np.ones_like(self.psi) / np.sqrt(self.dim)

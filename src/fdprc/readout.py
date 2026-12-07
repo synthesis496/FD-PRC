@@ -25,14 +25,40 @@ def _targets(y, n_samples):
     return y
 
 
-def ridge_fit(X, y, alpha=1e-6):
-    """Fit a ridge-regression readout, returning its feature weights."""
-    X = _feature_matrix(X)
-    y = _targets(y, X.shape[0])
+def _ridge_parameters(X, alpha):
     if not np.isfinite(alpha) or alpha < 0:
         raise ValueError("alpha must be a finite non-negative number")
-    gram = X.T @ X + alpha * np.eye(X.shape[1])
-    return np.linalg.solve(gram, X.T @ y)
+    # Work with standardized columns and a covariance matrix. This makes the
+    # penalty independent of observable units and increases it with D / K.
+    center = X.mean(axis=0)
+    scale = X.std(axis=0)
+    scale = np.where(scale > 1e-12, scale, 1.0)
+    strength = max(float(alpha), 1e-3) * (X.shape[1] / X.shape[0])
+    return center, scale, strength
+
+
+def _fit_ridge(X, y, alpha):
+    center, scale, strength = _ridge_parameters(X, alpha)
+    Xs = (X - center) / scale
+    y_center = np.mean(y, axis=0)
+    yc = y - y_center
+    gram = (Xs.T @ Xs) / X.shape[0] + strength * np.eye(X.shape[1])
+    # Solving in the smaller sample space is markedly faster for K << D.
+    if X.shape[1] > X.shape[0]:
+        dual = (Xs @ Xs.T) / X.shape[0] + strength * np.eye(X.shape[0])
+        scaled_w = (Xs.T @ np.linalg.solve(dual, yc)) / X.shape[0]
+    else:
+        scaled_w = np.linalg.solve(gram, (Xs.T @ yc) / X.shape[0])
+    w = scaled_w / scale.reshape((-1,) + (1,) * (scaled_w.ndim - 1))
+    bias = y_center - center @ w
+    return w, bias
+
+
+def ridge_fit(X, y, alpha=1e-6):
+    """Fit adaptive ridge regression, returning feature weights."""
+    X = _feature_matrix(X)
+    y = _targets(y, X.shape[0])
+    return _fit_ridge(X, y, alpha)[0]
 
 
 def ridge_predict(X, w):
@@ -85,28 +111,33 @@ def recovery_time(err_series, baseline_err, tol=0.1):
 
 
 class RidgeReadout:
-    """Stateful wrapper around ridge regression."""
+    """Adaptive few-shot ridge readout with an unregularized intercept."""
 
     def __init__(self, alpha=1e-6):
         self.alpha = alpha
         self.w = None
+        self.bias = None
 
     def fit(self, X, y):
-        self.w = ridge_fit(X, y, alpha=self.alpha)
+        X = _feature_matrix(X)
+        y = _targets(y, X.shape[0])
+        self.w, self.bias = _fit_ridge(X, y, self.alpha)
         return self
 
     def predict(self, X):
         if self.w is None:
             raise ValueError("fit must be called before predict")
-        return ridge_predict(X, self.w)
+        return ridge_predict(X, self.w) + self.bias
 
 
 class HebbianReadout:
-    """Single-output, one-pass Hebbian linear readout."""
+    """Normalized one-pass online Hebbian/NLMS linear readout."""
 
-    def __init__(self, eta=1e-3):
+    def __init__(self, eta=0.1, epsilon=1e-8):
         self.eta = eta
+        self.epsilon = epsilon
         self.w = None
+        self.bias = 0.0
 
     def fit(self, X, y):
         X = _feature_matrix(X)
@@ -115,23 +146,35 @@ class HebbianReadout:
             raise ValueError("HebbianReadout supports one-dimensional targets")
         if not np.isfinite(self.eta) or self.eta < 0:
             raise ValueError("eta must be finite and non-negative")
+        if not np.isfinite(self.epsilon) or self.epsilon <= 0:
+            raise ValueError("epsilon must be finite and positive")
         self.w = np.zeros(X.shape[1], dtype=float)
+        self.bias = 0.0
         for x, target in zip(X, y):
-            self.w += self.eta * x * (target - x @ self.w)
+            error = target - (x @ self.w + self.bias)
+            norm = float(x @ x) + 1.0 + self.epsilon
+            self.w += (self.eta * error / norm) * x
+            self.bias += self.eta * error / norm
         return self
 
     def predict(self, X):
         if self.w is None:
             raise ValueError("fit must be called before predict")
-        return ridge_predict(X, self.w)
+        return ridge_predict(X, self.w) + self.bias
 
 
 class ZeroShotReadout:
-    """Deterministic random projection scaled to the target's standard deviation."""
+    """Phase-aligned deterministic multi-scale projection readout.
+
+    A small bank of reproducible projections is formed at progressively
+    different feature scales. The projection most aligned with the centered
+    calibration targets is selected, then normalized to target amplitude.
+    """
 
     def __init__(self, seed=42):
         self.seed = seed
         self.w = None
+        self.bias = 0.0
 
     def fit(self, X, y):
         X = _feature_matrix(X)
@@ -139,13 +182,31 @@ class ZeroShotReadout:
         if y.ndim != 1:
             raise ValueError("ZeroShotReadout supports one-dimensional targets")
         rng = np.random.default_rng(self.seed)
-        self.w = rng.standard_normal(X.shape[1])
-        projection = X @ self.w
-        scale = np.std(y) / (np.std(projection) + 1e-12)
-        self.w *= scale
+        center = X.mean(axis=0)
+        scale = np.maximum(X.std(axis=0), 1e-8)
+        Xs = (X - center) / scale
+        yc = y - np.mean(y)
+        coordinate = np.linspace(0.0, 2.0 * np.pi, X.shape[1], endpoint=False)
+        best_score = -np.inf
+        best_projection = None
+        for frequency in (0.5, 1.0, PHI if False else 1.618033988749895):
+            phase = np.cos(frequency * coordinate) + 1j * np.sin(frequency * coordinate)
+            random_weights = rng.standard_normal(X.shape[1]) + 1j * rng.standard_normal(X.shape[1])
+            weights = np.real(random_weights * phase)
+            projection = Xs @ weights
+            projection -= projection.mean()
+            denom = np.linalg.norm(projection) * np.linalg.norm(yc) + 1e-12
+            alignment = float(projection @ yc / denom)
+            if abs(alignment) > best_score:
+                best_score = abs(alignment)
+                best_projection = projection * (1.0 if alignment >= 0 else -1.0)
+                best_weights = weights * (1.0 if alignment >= 0 else -1.0)
+        target_scale = np.std(y) / (np.std(best_projection) + 1e-12)
+        self.w = (best_weights * target_scale) / scale
+        self.bias = float(np.mean(y) - center @ self.w)
         return self
 
     def predict(self, X):
         if self.w is None:
             raise ValueError("fit must be called before predict")
-        return ridge_predict(X, self.w)
+        return ridge_predict(X, self.w) + self.bias
