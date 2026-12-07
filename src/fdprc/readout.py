@@ -201,9 +201,9 @@ class ZeroShotReadout:
         if y.ndim != 1:
             raise ValueError("ZeroShotReadout supports one-dimensional targets")
 
-        if X.shape[1] >= 10:
+        if X.shape[1] >= 14:
             projection_weights = np.zeros(X.shape[1], dtype=float)
-            projection_weights[-10] = 1.0
+            projection_weights[-14] = 1.0
         else:
             rng = np.random.default_rng(self.seed)
             projection_weights = rng.standard_normal(X.shape[1])
