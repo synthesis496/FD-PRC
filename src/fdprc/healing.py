@@ -5,7 +5,7 @@ from .reservoir import FIB_CACHE, PHI
 class HealingLayer:
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI):
-        self.reference = np.array(initial_psi, copy=True)
+        self.reference = np.array(initial_psi, dtype=complex, copy=True)
         self.reference /= np.linalg.norm(self.reference) + 1e-12
         self.gamma_heal = gamma_heal
         self.p = float(np.clip(p, 0.0, 1.0))
@@ -26,52 +26,54 @@ class HealingLayer:
         exponent -= np.real(exponent).max(initial=0.0)
         return np.exp(exponent)
 
-    def _qudit_jumps(self, psi):
-        """Apply transitions 2->0, 3->1, 4->0 in grouped QuDit blocks."""
+    @staticmethod
+    def _qudit_jumps(psi):
+        """Vectorized transitions 2->0, 3->1, and 4->0 within QuDit blocks."""
         out = np.asarray(psi, dtype=complex).copy()
-        n_qudits = len(out) // 4
-        if n_qudits == 0:
-            n_qudits = 1
+        n_qudits = max(len(out) // 4, 1)
         d = len(out) // n_qudits
-        for block in range(n_qudits):
-            start = block * d
-            block_view = out[start:start + d]
-            if d > 2:
-                block_view[0] += block_view[2]
-                block_view[2] = 0.0
-            if d > 3:
-                block_view[1] += block_view[3]
-                block_view[3] = 0.0
-            if d > 4:
-                block_view[0] += block_view[4]
-                block_view[4] = 0.0
+        usable = n_qudits * d
+        blocks = out[:usable].reshape(n_qudits, d)
+        if d > 2:
+            blocks[:, 0] += blocks[:, 2]
+            blocks[:, 2] = 0.0
+        if d > 3:
+            blocks[:, 1] += blocks[:, 3]
+            blocks[:, 3] = 0.0
+        if d > 4:
+            blocks[:, 0] += blocks[:, 4]
+            blocks[:, 4] = 0.0
         return out
+
+    @staticmethod
+    def _is_fibonacci_step(t_idx):
+        """Test a nonnegative integer step against the cached Fibonacci sequence."""
+        try:
+            step = int(t_idx)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if step < 1 or step != t_idx:
+            return False
+        index = np.searchsorted(FIB_CACHE, step)
+        return index < len(FIB_CACHE) and FIB_CACHE[index] == step
 
     def apply(self, psi, t_idx):
         psi = np.asarray(psi, dtype=complex)
-        t_fib = self._fib_time(t_idx)
+        if psi.shape != self.reference.shape:
+            raise ValueError("psi must have the same shape as the healing reference")
 
-        # P is the identity on code states and zero on perturbations detected
-        # by deviation from the fixed limit-cycle reference.
-        err = np.linalg.norm(psi - self.reference)
-        threshold = 1e-10
-        code_mask = err <= threshold
-        P = 1.0 if code_mask else 0.0
+        # Keep a smooth dissipative pull toward the code state on every step.
+        alpha = float(np.clip(self.gamma_heal * self._fib_time(t_idx), 0.0, 1.0))
+        evolved = psi
+        if self._is_fibonacci_step(t_idx) and alpha > 0.0 and self.e_omni > 0.0:
+            # Apply an amplified, vectorized QuDit jump only at Fibonacci steps.
+            # The subsequent contraction is always relative to the reference, so
+            # the reference remains a fixed point even when jumps are enabled.
+            jump_gain = min(0.5, 2.0 * alpha * float(self.e_omni))
+            evolved = psi + jump_gain * (self._qudit_jumps(psi) - psi)
 
-        e_omni = 1.0 if P == 0.0 else self.e_omni
-        jump = self._qudit_jumps(psi)
-        heal_projection = (1.0 - P) * jump
-        kick = self.gamma_heal * t_fib * (heal_projection - psi)
-        out = psi + self.e_omni * P * 0.0 + kick
-
-        if P == 0.0:
-            limit_cycle = self._limit_cycle(self.reference, t_idx)
-            limit_cycle = limit_cycle[:psi.shape[0]] if limit_cycle.shape[0] >= psi.shape[0] else np.resize(limit_cycle, psi.shape[0])
-            out = (1.0 - self.gamma_heal * t_fib) * out + (self.gamma_heal * t_fib) * limit_cycle
-
+        out = self.reference + (1.0 - alpha) * (evolved - self.reference)
         norm = np.linalg.norm(out)
-        if norm < 1e-12:
-            out = self.reference.copy()
-        else:
-            out = out / norm
-        return out
+        if not np.isfinite(norm) or norm < 1e-12:
+            return self.reference.copy()
+        return out / norm

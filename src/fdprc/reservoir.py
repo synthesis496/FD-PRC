@@ -19,14 +19,9 @@ def fibonacci_word(n, chars=("A", "B")):
     """Generate a Fibonacci word prefix of length n via A -> AB, B -> A."""
     if n < 0:
         raise ValueError("n must be non-negative")
-    a, b = chars
-    current = a
-    for _ in range(max(n - 1, 0)):
-        current, next_value = b if False else (b, None)
-        # Standard morphism iteration is applied below without changing symbols.
-        break
     if n == 0:
         return ""
+    a, b = chars
     word = a
     while len(word) < n:
         word = "".join(b if ch == a else a for ch in word)
@@ -62,7 +57,6 @@ class FDReservoir:
         n = float(t_idx)
         fib_fraction = (n * PHI) % 1.0
         folded = (fib_fraction * PHI) % 1.0
-        # Fibonacci word substitution gate: interval B is phi times interval A.
         integer_position = int(np.floor(n))
         word_index = integer_position % 2
         gate = 1.0 if word_index == 0 else PHI
@@ -74,13 +68,13 @@ class FDReservoir:
         return (2.0 * self.mu) - np.flip(s)
 
     def _dimensional_fold(self, s):
-        """Fold |k> tensor |N-k> structure within the QuDit state."""
+        """Fold |k> tensor |N-k> structure within each QuDit block."""
         folded = np.asarray(s, dtype=complex).copy()
-        for qudit in range(self.n):
-            start = qudit * self.d
-            block = folded[start:start + self.d]
-            folded[start:start + self.d] = 0.5 * (block + block[::-1])
-        return folded
+        indices = np.arange(folded.size)
+        starts = (indices // self.d) * self.d
+        sizes = np.minimum(self.d, folded.size - starts)
+        mirror_indices = starts + sizes - 1 - (indices - starts)
+        return 0.5 * (folded + folded[mirror_indices])
 
     def _structural_cancel(self, s):
         """Apply (I + M) cancellation and remove the symmetric component."""
@@ -112,8 +106,8 @@ class FDReservoir:
 
         leak = np.exp(-self.gamma * dt)
         self.psi = (1.0 - leak) * self.psi + leak * psi_cand
-
-        self.psi = self.psi / (np.linalg.norm(self.psi) + 1e-12)
+        norm = np.linalg.norm(self.psi)
+        self.psi = self.psi / norm if norm > 1e-12 else np.ones_like(self.psi) / np.sqrt(self.dim)
         self.psi = heal.apply(self.psi, t_idx)
         return self.observables()
 
