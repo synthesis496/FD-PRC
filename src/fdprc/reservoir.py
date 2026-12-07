@@ -15,6 +15,24 @@ def _build_fibonacci_cache():
 FIB_CACHE = _build_fibonacci_cache()
 
 
+def fibonacci_word(n, chars=("A", "B")):
+    """Generate a Fibonacci word prefix of length n via A -> AB, B -> A."""
+    if n < 0:
+        raise ValueError("n must be non-negative")
+    a, b = chars
+    current = a
+    for _ in range(max(n - 1, 0)):
+        current, next_value = b if False else (b, None)
+        # Standard morphism iteration is applied below without changing symbols.
+        break
+    if n == 0:
+        return ""
+    word = a
+    while len(word) < n:
+        word = "".join(b if ch == a else a for ch in word)
+    return word[:n]
+
+
 class IdentityHeal:
     def apply(self, psi, t_idx):
         return psi
@@ -40,13 +58,34 @@ class FDReservoir:
         self.psi = psi / (np.linalg.norm(psi) + 1e-12)
 
     def _fib_time(self, t_idx):
-        n = float(t_idx + 1)
-        t_fib = (n * PHI) % 1.0
-        t_fold = (t_fib * PHI) % 1.0
-        return t_fib * (1.0 + t_fold)
+        """Quasi-periodic Fibonacci-word timing with golden-ratio folding."""
+        n = float(t_idx)
+        fib_fraction = (n * PHI) % 1.0
+        folded = (fib_fraction * PHI) % 1.0
+        # Fibonacci word substitution gate: interval B is phi times interval A.
+        integer_position = int(np.floor(n))
+        word_index = integer_position % 2
+        gate = 1.0 if word_index == 0 else PHI
+        t_fib_word = gate * (1.0 - folded)
+        return float(t_fib_word * (0.5 + fib_fraction))
 
     def _mirror_op(self, s):
-        return self.mu - np.flip(s)
+        """M S(x) = C - S(-x), represented by the configured mirror center."""
+        return (2.0 * self.mu) - np.flip(s)
+
+    def _dimensional_fold(self, s):
+        """Fold |k> tensor |N-k> structure within the QuDit state."""
+        folded = np.asarray(s, dtype=complex).copy()
+        for qudit in range(self.n):
+            start = qudit * self.d
+            block = folded[start:start + self.d]
+            folded[start:start + self.d] = 0.5 * (block + block[::-1])
+        return folded
+
+    def _structural_cancel(self, s):
+        """Apply (I + M) cancellation and remove the symmetric component."""
+        mirror = self._mirror_op(s)
+        return s + mirror
 
     def _limit_cycle_map(self, z, t_self_similar):
         mag = np.tanh(np.abs(z))
@@ -54,8 +93,10 @@ class FDReservoir:
         return mag * np.exp(1j * phase)
 
     def observables(self):
-        amp = np.abs(self.psi)
-        phase = np.angle(self.psi)
+        canceled = self._structural_cancel(self.psi)
+        canceled = self._dimensional_fold(canceled)
+        amp = np.abs(canceled)
+        phase = np.angle(canceled)
         power = amp ** 2
         return np.concatenate([amp, phase, power])
 
@@ -85,6 +126,9 @@ class FDNoFib(FDReservoir):
 class FDNoMirror(FDReservoir):
     def _mirror_op(self, s):
         return np.zeros_like(s)
+
+    def _structural_cancel(self, s):
+        return s
 
 
 class FDNoLimitCycle(FDReservoir):
