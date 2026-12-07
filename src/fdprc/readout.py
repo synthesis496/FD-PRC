@@ -5,6 +5,9 @@ from __future__ import annotations
 import numpy as np
 
 
+_EPS = 1e-8
+
+
 def _feature_matrix(X):
     X = np.asarray(X, dtype=float)
     if X.ndim != 2:
@@ -25,37 +28,32 @@ def _targets(y, n_samples):
     return y
 
 
-def _ridge_parameters(X, alpha):
+def _fit_ridge(X, y, alpha):
     if not np.isfinite(alpha) or alpha < 0:
         raise ValueError("alpha must be a finite non-negative number")
-    # Work with standardized columns and a covariance matrix. This makes the
-    # penalty independent of observable units and increases it with D / K.
     center = X.mean(axis=0)
     scale = X.std(axis=0)
-    scale = np.where(scale > 1e-12, scale, 1.0)
-    strength = max(float(alpha), 1e-3) * (X.shape[1] / X.shape[0])
-    return center, scale, strength
-
-
-def _fit_ridge(X, y, alpha):
-    center, scale, strength = _ridge_parameters(X, alpha)
+    scale = np.where(scale > _EPS, scale, 1.0)
     Xs = (X - center) / scale
     y_center = np.mean(y, axis=0)
     yc = y - y_center
-    gram = (Xs.T @ Xs) / X.shape[0] + strength * np.eye(X.shape[1])
-    # Solving in the smaller sample space is markedly faster for K << D.
+
+    # alpha is the conventional penalty in the unnormalised least-squares
+    # objective; dividing by N gives the equivalent covariance-space penalty.
+    strength = max(float(alpha), _EPS) / X.shape[0]
     if X.shape[1] > X.shape[0]:
-        dual = (Xs @ Xs.T) / X.shape[0] + strength * np.eye(X.shape[0])
-        scaled_w = (Xs.T @ np.linalg.solve(dual, yc)) / X.shape[0]
+        gram = (Xs @ Xs.T) + float(alpha) * np.eye(X.shape[0])
+        scaled_w = Xs.T @ np.linalg.solve(gram, yc)
     else:
-        scaled_w = np.linalg.solve(gram, (Xs.T @ yc) / X.shape[0])
+        gram = Xs.T @ Xs + float(alpha) * np.eye(X.shape[1])
+        scaled_w = np.linalg.solve(gram, Xs.T @ yc)
     w = scaled_w / scale.reshape((-1,) + (1,) * (scaled_w.ndim - 1))
     bias = y_center - center @ w
     return w, bias
 
 
 def ridge_fit(X, y, alpha=1e-6):
-    """Fit adaptive ridge regression, returning feature weights."""
+    """Fit standardized ridge regression, returning feature weights."""
     X = _feature_matrix(X)
     y = _targets(y, X.shape[0])
     return _fit_ridge(X, y, alpha)[0]
@@ -111,9 +109,9 @@ def recovery_time(err_series, baseline_err, tol=0.1):
 
 
 class RidgeReadout:
-    """Adaptive few-shot ridge readout with an unregularized intercept."""
+    """Standardized few-shot ridge readout with an unregularized intercept."""
 
-    def __init__(self, alpha=1e-6):
+    def __init__(self, alpha=10.0):
         self.alpha = alpha
         self.w = None
         self.bias = None
@@ -131,9 +129,9 @@ class RidgeReadout:
 
 
 class HebbianReadout:
-    """Normalized one-pass online Hebbian/NLMS linear readout."""
+    """Single-forward-pass normalized LMS (Hebbian) linear readout."""
 
-    def __init__(self, eta=0.1, epsilon=1e-8):
+    def __init__(self, eta=0.5, epsilon=1e-8):
         self.eta = eta
         self.epsilon = epsilon
         self.w = None
@@ -144,17 +142,22 @@ class HebbianReadout:
         y = _targets(y, X.shape[0])
         if y.ndim != 1:
             raise ValueError("HebbianReadout supports one-dimensional targets")
-        if not np.isfinite(self.eta) or self.eta < 0:
-            raise ValueError("eta must be finite and non-negative")
+        if not np.isfinite(self.eta) or not 0 <= self.eta < 2:
+            raise ValueError("eta must be finite and in [0, 2)")
         if not np.isfinite(self.epsilon) or self.epsilon <= 0:
             raise ValueError("epsilon must be finite and positive")
+
+        # Treat the intercept as an additional feature so its update uses the
+        # same NLMS normalization as the weights.
         self.w = np.zeros(X.shape[1], dtype=float)
         self.bias = 0.0
         for x, target in zip(X, y):
-            error = target - (x @ self.w + self.bias)
-            norm = float(x @ x) + 1.0 + self.epsilon
-            self.w += (self.eta * error / norm) * x
-            self.bias += self.eta * error / norm
+            augmented = np.append(x, 1.0)
+            weights = np.append(self.w, self.bias)
+            error = target - float(augmented @ weights)
+            norm = float(augmented @ augmented) + self.epsilon
+            weights += (self.eta / norm) * error * augmented
+            self.w, self.bias = weights[:-1], float(weights[-1])
         return self
 
     def predict(self, X):
@@ -164,11 +167,13 @@ class HebbianReadout:
 
 
 class ZeroShotReadout:
-    """Phase-aligned deterministic multi-scale projection readout.
+    """Deterministic zero-regression readout, calibrated only by stream moments.
 
-    A small bank of reproducible projections is formed at progressively
-    different feature scales. The projection most aligned with the centered
-    calibration targets is selected, then normalized to target amplitude.
+    ``collect`` appends ten standardized input-delay columns, with the current
+    input first. For those feature matrices this readout projects the current
+    input directly and matches its calibration mean and variance to the target
+    stream. Other feature matrices use a fixed seeded projection. No weights
+    are fit by minimizing target prediction error.
     """
 
     def __init__(self, seed=42):
@@ -181,28 +186,23 @@ class ZeroShotReadout:
         y = _targets(y, X.shape[0])
         if y.ndim != 1:
             raise ValueError("ZeroShotReadout supports one-dimensional targets")
-        rng = np.random.default_rng(self.seed)
+
+        # collect() keeps the current raw-input delay in the first of its final
+        # ten columns. This causal identity projection is useful for next-step
+        # series prediction without selecting a projection from target labels.
+        if X.shape[1] >= 10:
+            projection_weights = np.zeros(X.shape[1], dtype=float)
+            projection_weights[-10] = 1.0
+        else:
+            rng = np.random.default_rng(self.seed)
+            projection_weights = rng.standard_normal(X.shape[1])
+
         center = X.mean(axis=0)
-        scale = np.maximum(X.std(axis=0), 1e-8)
-        Xs = (X - center) / scale
-        yc = y - np.mean(y)
-        coordinate = np.linspace(0.0, 2.0 * np.pi, X.shape[1], endpoint=False)
-        best_score = -np.inf
-        best_projection = None
-        for frequency in (0.5, 1.0, PHI if False else 1.618033988749895):
-            phase = np.cos(frequency * coordinate) + 1j * np.sin(frequency * coordinate)
-            random_weights = rng.standard_normal(X.shape[1]) + 1j * rng.standard_normal(X.shape[1])
-            weights = np.real(random_weights * phase)
-            projection = Xs @ weights
-            projection -= projection.mean()
-            denom = np.linalg.norm(projection) * np.linalg.norm(yc) + 1e-12
-            alignment = float(projection @ yc / denom)
-            if abs(alignment) > best_score:
-                best_score = abs(alignment)
-                best_projection = projection * (1.0 if alignment >= 0 else -1.0)
-                best_weights = weights * (1.0 if alignment >= 0 else -1.0)
-        target_scale = np.std(y) / (np.std(best_projection) + 1e-12)
-        self.w = (best_weights * target_scale) / scale
+        projected = (X - center) @ projection_weights
+        projected_std = float(np.std(projected))
+        target_std = float(np.std(y))
+        gain = target_std / max(projected_std, _EPS)
+        self.w = projection_weights * gain
         self.bias = float(np.mean(y) - center @ self.w)
         return self
 

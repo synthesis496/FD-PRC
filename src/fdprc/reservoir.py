@@ -39,10 +39,9 @@ IDENTITY_HEAL = IdentityHeal()
 class FDReservoir:
     """Fibonacci-driven physical reservoir with online-conditioned inputs.
 
-    ``spectral_radius`` controls the retained state amplitude, while the
-    Fibonacci delay bank supplies a compact multi-timescale input memory.
-    Input normalization is causal: only samples observed up to the current
-    step contribute to its running mean and variance.
+    ``spectral_radius`` controls retained state amplitude, while the Fibonacci
+    delay bank supplies compact multi-timescale input memory. The physical
+    state is normalized after every update and observable values are bounded.
     """
 
     def __init__(self, n_qudits=8, d=4, gamma=0.35, a=-0.05, beta=PHI,
@@ -96,8 +95,6 @@ class FDReservoir:
         for rank, delay in enumerate(self.delay_taps, start=1):
             if len(self._input_history) > delay:
                 values.append(self._input_history[-1 - delay])
-                # Recent taps matter more; Fibonacci spacing still reaches
-                # farther back without allowing old values to dominate.
                 weights.append(1.0 / (rank + 1))
         return float(np.average(values, weights=weights))
 
@@ -135,12 +132,17 @@ class FDReservoir:
         return mag * np.exp(1j * phase)
 
     def observables(self):
+        """Return finite, bounded physical observables for the current state."""
         canceled = self._structural_cancel(self.psi)
         canceled = self._dimensional_fold(canceled)
         amp = np.abs(canceled)
         phase = np.angle(canceled)
         power = amp ** 2
-        return np.concatenate([amp, phase, power])
+        # psi is normalized, but retain explicit clipping as a guard against
+        # custom healing layers or future changes that produce extreme values.
+        return np.concatenate((np.clip(amp, 0.0, 1.0),
+                               np.clip(phase / np.pi, -1.0, 1.0),
+                               np.clip(power, 0.0, 1.0)))
 
     def step(self, u, t_idx, dt=0.1, heal=IDENTITY_HEAL):
         t_sim = self._fib_time(t_idx)
@@ -158,6 +160,11 @@ class FDReservoir:
         norm = np.linalg.norm(self.psi)
         self.psi = self.psi / norm if norm > 1e-12 else np.ones_like(self.psi) / np.sqrt(self.dim)
         self.psi = heal.apply(self.psi, t_idx)
+        norm = np.linalg.norm(self.psi)
+        if not np.isfinite(norm) or norm <= 1e-12:
+            self.psi = np.ones_like(self.psi) / np.sqrt(self.dim)
+        else:
+            self.psi = self.psi / norm
         return self.observables()
 
 
