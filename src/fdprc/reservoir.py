@@ -24,8 +24,12 @@ def fibonacci_word(n, chars=("A", "B")):
     a, b = chars
     word = a
     while len(word) < n:
-        word = "".join(b if ch == a else a for ch in word)
-    return word[:n]
+        # A must expand to two characters. The previous one-character
+        # substitution kept the word at length two forever ("AB" <-> "BA").
+        # Truncating each generation is safe because only a prefix is needed,
+        # and prevents building much more than the requested output.
+        word = "".join((a + b) if ch == a else a for ch in word)[:n]
+    return word
 
 
 class IdentityHeal:

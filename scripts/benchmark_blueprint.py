@@ -78,22 +78,47 @@ def benchmark_task(name, u):
     }
 
 
+def print_comparison_table(results):
+    """Print aligned RMSE columns with an explicit table header and rules."""
+    columns = (
+        "task",
+        "FD-PRC Zero-Shot",
+        "FD-PRC Hebbian",
+        "FD-PRC K=30 Ridge",
+        "ESN Zero-Shot",
+        "ESN K=30 Ridge",
+    )
+    rows = [
+        [
+            result["task"],
+            f"{result['FD-PRC Zero-Shot']:.6f}",
+            f"{result['FD-PRC One-Pass Hebbian']:.6f}",
+            f"{result['FD-PRC Few-Shot K=30']:.6f}",
+            f"{result['Standard ESN Zero-Shot']:.6f}",
+            f"{result['Standard ESN Few-Shot K=30']:.6f}",
+        ]
+        for result in results
+    ]
+    widths = [max(len(column), *(len(row[i]) for row in rows)) for i, column in enumerate(columns)]
+    format_row = lambda row: "| " + " | ".join(value.ljust(widths[i]) for i, value in enumerate(row)) + " |"
+    rule = "+-" + "-+-".join("-" * width for width in widths) + "-+"
+
+    print("RMSE (lower is better)")
+    print(rule)
+    print(format_row(columns))
+    print(rule)
+    for row in rows:
+        print(format_row(row))
+    print(rule)
+
+
 def main():
     tasks = {
         "Mackey-Glass tau=17": mackey_glass(T=600, tau=17, noise=0.05, seed=1),
         "NARMA-10": narma10(T=600, noise=0.05, seed=2),
     }
     results = [benchmark_task(name, series) for name, series in tasks.items()]
-
-    print("task | FD-PRC Zero-Shot | FD-PRC Hebbian | FD-PRC K=30 Ridge | ESN Zero-Shot | ESN K=30 Ridge")
-    for result in results:
-        print(
-            f"{result['task']} | {result['FD-PRC Zero-Shot']:.6f} | "
-            f"{result['FD-PRC One-Pass Hebbian']:.6f} | "
-            f"{result['FD-PRC Few-Shot K=30']:.6f} | "
-            f"{result['Standard ESN Zero-Shot']:.6f} | "
-            f"{result['Standard ESN Few-Shot K=30']:.6f}"
-        )
+    print_comparison_table(results)
 
 
 if __name__ == "__main__":
