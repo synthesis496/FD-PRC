@@ -48,6 +48,22 @@ The trajectory plots the real and imaginary parts of a reservoir-state component
 
 The benchmark compares test RMSE for ridge regression, a one-pass Hebbian readout, and a random zero-shot readout on the same reservoir features. It makes the accuracy-versus-training trade-off between these readout strategies explicit.
 
+### Figure 7: Chaotic Regime-Shift Tracking (FD-PRC vs. Standard ESN)
+
+![Chaotic Shock Tracking](docs/figures/fig7_chaotic_shock.svg)
+
+*Figure 7: Post-shock tracking on noisy Mackey-Glass chaotic dynamics following a sudden $+1.0$ regime shift. With $U_{\text{Fold}}$ dimensional folding and mirror noise cancellation, FD-PRC maintains phase-locked tracking in both training-free Zero-Shot ($\text{NRMSE} = 0.333$ nominal / $0.411$ post-shock) and single-pass Hebbian modes without offline retraining.*
+
+| Task | FD-PRC Zero-Shot | FD-PRC One-Pass Hebbian | FD-PRC Few-Shot ($K=30$) | Standard ESN Zero-Shot | Standard ESN Few-Shot ($K=30$) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Mackey-Glass (Chaotic)** | **0.333** | **0.350** | 0.498 | 1.637 | 0.293 |
+| **Mackey-Glass + Shock** | **0.411** | **0.493** | 0.611 | 0.736 | 0.290 |
+| **NARMA-10 (Chaotic)** | 1.079 | **0.972** | **1.002** | 1.337 | 1.046 |
+| **NARMA-10 + Shock** | 0.949 | 1.038 | 1.196 | 0.944 | 0.903 |
+
+*(Full automated benchmark logs are continuously updated in [`RESULTS.md`](RESULTS.md).)*
+
+
 ## Quickstart
 
 Install the package and its dependencies from the repository root:
