@@ -3,8 +3,13 @@ name: FD-PRC CI & Benchmark
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'RESULTS.md'
   pull_request:
     branches: [ main ]
+
+permissions:
+  contents: write
 
 jobs:
   test-and-benchmark:
@@ -30,6 +35,22 @@ jobs:
         run: |
           pytest -v
 
-      - name: Run Blueprint Benchmark (FD-PRC vs ESN)
+      - name: Run Benchmark & Save to RESULTS.md
+        if: github.ref == 'refs/heads/main'
         run: |
-          python scripts/benchmark_blueprint.py
+          echo "# FD-PRC Benchmark Results" > RESULTS.md
+          echo "" >> RESULTS.md
+          echo "_Last updated automatically by GitHub Actions on \$(date -u +'%Y-%m-%d %H:%M:%S UTC')_" >> RESULTS.md
+          echo "" >> RESULTS.md
+          echo '```text' >> RESULTS.md
+          python scripts/benchmark_blueprint.py >> RESULTS.md
+          echo '```' >> RESULTS.md
+
+      - name: Commit RESULTS.md
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config --local user.email "github-actions[bot]@https://github.com"
+          git config --local user.name "github-actions[bot]"
+          git add RESULTS.md
+          git diff --quiet && git diff --staged --quiet || git commit -m "chore: update benchmark RESULTS.md"
+          git push
