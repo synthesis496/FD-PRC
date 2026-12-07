@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths-ignore:
       - 'RESULTS.md'
+      - 'docs/figures/fig7_chaotic_shock.svg'
   pull_request:
     branches: [ main ]
 
@@ -29,7 +30,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-          pip install -e . pytest
+          pip install -e . pytest matplotlib
 
       - name: Run Unit Tests
         run: |
@@ -40,17 +41,17 @@ jobs:
         run: |
           echo "# FD-PRC Benchmark Results" > RESULTS.md
           echo "" >> RESULTS.md
-          echo "_Last updated automatically by GitHub Actions on $(date -u +'%Y-%m-%d %H:%M:%S UTC')_" >> RESULTS.md
+          echo "_Last updated automatically by GitHub Actions on \$(date -u +'%Y-%m-%d %H:%M:%S UTC')_" >> RESULTS.md
           echo "" >> RESULTS.md
           echo '```text' >> RESULTS.md
           python scripts/benchmark_blueprint.py >> RESULTS.md
           echo '```' >> RESULTS.md
 
-      - name: Commit RESULTS.md
+      - name: Commit RESULTS.md and Benchmark Figure
         if: github.ref == 'refs/heads/main'
         run: |
           git config --local user.email "github-actions[bot]@https://github.com"
           git config --local user.name "github-actions[bot]"
-          git add RESULTS.md
-          git diff --quiet && git diff --staged --quiet || git commit -m "chore: update benchmark RESULTS.md"
+          git add RESULTS.md docs/figures/fig7_chaotic_shock.svg
+          git diff --quiet && git diff --staged --quiet || git commit -m "chore: update benchmark RESULTS.md and fig7"
           git push
