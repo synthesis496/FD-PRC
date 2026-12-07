@@ -1,3 +1,5 @@
+"""Fibonacci-dissipative physical reservoir computing public API."""
+
 from .reservoir import (
     FDReservoir,
     FDNoFib,
@@ -6,7 +8,17 @@ from .reservoir import (
     IDENTITY_HEAL,
 )
 from .healing import HealingLayer
-from .readout import ridge_fit, ridge_predict, rmse, mae, r2, recovery_time
+from .readout import (
+    HebbianReadout,
+    RidgeReadout,
+    ZeroShotReadout,
+    mae,
+    r2,
+    recovery_time,
+    ridge_fit,
+    ridge_predict,
+    rmse,
+)
 from .data import sine_signal, collect
 from .config import (
     DEFAULT,
@@ -19,3 +31,12 @@ from .config import (
     build_healing,
     build_readout,
 )
+
+__all__ = [
+    "FDReservoir", "FDNoFib", "FDNoMirror", "FDNoLimitCycle", "IDENTITY_HEAL",
+    "HealingLayer", "RidgeReadout", "HebbianReadout", "ZeroShotReadout",
+    "ridge_fit", "ridge_predict", "rmse", "mae", "r2", "recovery_time",
+    "sine_signal", "collect", "DEFAULT", "ExperimentConfig", "ReservoirConfig",
+    "HealingConfig", "ReadoutConfig", "DataConfig", "build_reservoir",
+    "build_healing", "build_readout",
+]

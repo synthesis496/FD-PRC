@@ -1,36 +1,26 @@
-import numpy as np
-import sys
-import os
+"""Run a small next-step prediction benchmark using the installed package."""
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from src.reservoir import generate_fibonacci_time, reservoir_step
-from src.readout import train_readout, predict
+import numpy as np
+
+from fdprc.data import collect, sine_signal
+from fdprc.readout import RidgeReadout, rmse
+from fdprc.reservoir import FDReservoir
+
 
 def run_benchmark(n_steps=500, dim=20):
-    t_fib = generate_fibonacci_time(n_steps)
-    inputs = np.sin(np.arange(n_steps) * 0.1)
-    psi = np.random.rand(dim) + 1j * np.random.rand(dim)
-    
-    states = []
-    targets = []
-    
-    for i in range(n_steps - 1):
-        psi, _ = reservoir_step(psi, t_fib[i])
-        states.append(psi)
-        targets.append(inputs[i + 1])
-        
-    split = int(len(states) * 0.8)
-    X_train = np.array(states[:split])
-    X_test = np.array(states[split:])
-    Y_train = np.array(targets[:split])
-    Y_test = np.array(targets[split:])
-    
-    W_out = train_readout(X_train, Y_train)
-    predictions = np.array([predict(W_out, x) for x in X_test])
-    mse = np.mean(np.abs(predictions - Y_test) ** 2)
-    
-    return mse
+    """Return test RMSE; ``dim`` controls reservoir size for compatibility."""
+    if n_steps < 3 or dim < 1:
+        raise ValueError("n_steps must be at least 3 and dim must be positive")
+    signal = sine_signal(T=n_steps, noise=0.0, seed=0)
+    reservoir = FDReservoir(n_qudits=max(1, dim // 4), d=4, seed=0)
+    features = collect(reservoir, signal)
+    split = int((n_steps - 1) * 0.8)
+    X_train, y_train = features[:split], signal[1:split + 1]
+    X_test, y_test = features[split:-1], signal[split + 1:]
+    model = RidgeReadout().fit(X_train, y_train)
+    predictions = model.predict(X_test)
+    return rmse(y_test, predictions)
+
 
 if __name__ == "__main__":
-    error = run_benchmark()
-    print(f"FD-PRC Benchmark MSE: {error:.6f}")
+    print(f"FD-PRC Benchmark RMSE: {run_benchmark():.6f}")
