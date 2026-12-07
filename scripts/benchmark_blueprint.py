@@ -1,5 +1,6 @@
 """Benchmark FD-PRC and a standard ESN on noisy and perturbed chaotic tasks."""
 
+from pathlib import Path
 import numpy as np
 
 from fdprc.data import collect, mackey_glass, narma10
@@ -51,7 +52,8 @@ def nrmse(y, yh):
 
 def evaluate_model(model, X_train, y_train, X_test, y_test):
     model.fit(X_train, y_train)
-    return nrmse(y_test, model.predict(X_test))
+    preds = model.predict(X_test)
+    return nrmse(y_test, preds), preds
 
 
 def evaluate_online_hebbian(eta, X_train, y_train, X_test, y_test):
@@ -59,7 +61,6 @@ def evaluate_online_hebbian(eta, X_train, y_train, X_test, y_test):
     model = HebbianReadout(eta=eta)
     model.fit(X_train, y_train)
     preds = []
-    # Continue single-pass local adaptation step-by-step during test stream
     x_mean = X_train.mean(axis=0)
     x_std = np.where(X_train.std(axis=0) > 0.05, X_train.std(axis=0), 1.0)
     w = model.w.copy()
@@ -72,16 +73,16 @@ def evaluate_online_hebbian(eta, X_train, y_train, X_test, y_test):
         norm = float(x_scaled @ x_scaled) + 1.0
         w += (eta / norm) * (err * x_scaled / x_std)
         bias += (eta / norm) * err
-    return nrmse(y_test, np.asarray(preds))
+    preds = np.asarray(preds)
+    return nrmse(y_test, preds), preds
 
 
-def benchmark_task(name, u, perturb=False):
+def benchmark_task(name, u, perturb=False, return_traces=False):
     if perturb:
         u = add_sudden_perturbation(u, strength=1.0)
     rng = np.random.default_rng(123)
     u = u + 0.03 * rng.standard_normal(len(u))
 
-    # Normalize input stream statistics causally using initial calibration window
     cal_mean = float(np.mean(u[:100]))
     cal_std = max(float(np.std(u[:100])), 1e-6)
     u_norm = (u - cal_mean) / cal_std
@@ -93,17 +94,16 @@ def benchmark_task(name, u, perturb=False):
     esn_features = collect_esn(u_norm, dim=fd_features.shape[1] // 2, seed=123)
 
     Xtr, ytr, Xte, yte, few = next_step_split(fd_features, u_norm)
-    fd_zero = evaluate_model(ZeroShotReadout(seed=123), Xtr, ytr, Xte, yte)
-    fd_hebbian = evaluate_online_hebbian(0.4, Xtr, ytr, Xte, yte)
-    # Sample few-shot points across training regimes so shift/dynamics are represented
+    fd_zero, fd_zero_pred = evaluate_model(ZeroShotReadout(seed=123), Xtr, ytr, Xte, yte)
+    fd_hebbian, fd_heb_pred = evaluate_online_hebbian(0.4, Xtr, ytr, Xte, yte)
     idx = np.linspace(0, len(Xtr) - 1, few, dtype=int)
-    fd_few = evaluate_model(RidgeReadout(alpha=10.0), Xtr[idx], ytr[idx], Xte, yte)
+    fd_few, _ = evaluate_model(RidgeReadout(alpha=10.0), Xtr[idx], ytr[idx], Xte, yte)
 
     ex, ey, exte, eyte, _ = next_step_split(esn_features, u_norm)
-    esn_zero = evaluate_model(ZeroShotReadout(seed=123), ex, ey, exte, eyte)
-    esn_few = evaluate_model(RidgeReadout(alpha=10.0), ex[idx], ey[idx], exte, eyte)
+    esn_zero, esn_zero_pred = evaluate_model(ZeroShotReadout(seed=123), ex, ey, exte, eyte)
+    esn_few, _ = evaluate_model(RidgeReadout(alpha=10.0), ex[idx], ey[idx], exte, eyte)
 
-    return {
+    res = {
         "task": name,
         "FD-PRC Zero-Shot": fd_zero,
         "FD-PRC One-Pass Hebbian": fd_hebbian,
@@ -111,6 +111,55 @@ def benchmark_task(name, u, perturb=False):
         "Standard ESN Zero-Shot": esn_zero,
         "Standard ESN Few-Shot K=30": esn_few,
     }
+    if return_traces:
+        res["traces"] = {
+            "target": yte,
+            "fd_zero": fd_zero_pred,
+            "fd_hebbian": fd_heb_pred,
+            "esn_zero": esn_zero_pred,
+        }
+    return res
+
+
+def save_shock_figure(traces, out_path="docs/figures/fig7_chaotic_shock.svg"):
+    """Render SVG comparing FD-PRC vs Standard ESN on Mackey-Glass + Shock."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return
+
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    t = np.arange(len(traces["target"]))
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 5.6), sharex=True,
+                                   gridspec_kw={"height_ratios": [2.2, 1]})
+    fig.patch.set_facecolor("white")
+
+    ax1.plot(t, traces["target"], color="#111827", lw=1.8, label="Ground Truth (Mackey-Glass + Shock)")
+    ax1.plot(t, traces["fd_zero"], color="#2563eb", lw=1.5, label=f"FD-PRC Zero-Shot (NRMSE={nrmse(traces['target'], traces['fd_zero']):.3f})")
+    ax1.plot(t, traces["fd_hebbian"], color="#059669", lw=1.3, ls="--", label=f"FD-PRC One-Pass Hebbian (NRMSE={nrmse(traces['target'], traces['fd_hebbian']):.3f})")
+    ax1.plot(t, traces["esn_zero"], color="#dc2626", lw=1.2, alpha=0.75, label=f"Standard ESN Zero-Shot (NRMSE={nrmse(traces['target'], traces['esn_zero']):.3f})")
+    ax1.set_ylabel("Normalized Amplitude")
+    ax1.set_title("Chaotic Regime-Shift Tracking: FD-PRC vs. Standard ESN (Training-Free & One-Pass)", fontweight="bold")
+    ax1.legend(loc="upper right", fontsize=8.5, frameon=True)
+    ax1.grid(True, alpha=0.25)
+
+    err_fd = np.abs(traces["target"] - traces["fd_zero"])
+    err_esn = np.abs(traces["target"] - traces["esn_zero"])
+    ax2.fill_between(t, err_esn, color="#dc2626", alpha=0.25, label="ESN Zero-Shot Abs Error")
+    ax2.plot(t, err_esn, color="#dc2626", lw=1.0)
+    ax2.fill_between(t, err_fd, color="#2563eb", alpha=0.35, label="FD-PRC Zero-Shot Abs Error")
+    ax2.plot(t, err_fd, color="#2563eb", lw=1.2)
+    ax2.set_ylabel("|Error|")
+    ax2.set_xlabel("Test Time Step (Post-Shock Regime)")
+    ax2.legend(loc="upper right", fontsize=8.5, frameon=True)
+    ax2.grid(True, alpha=0.25)
+
+    plt.tight_layout()
+    plt.savefig(out_path, format="svg")
+    plt.close(fig)
 
 
 def print_comparison_table(results):
@@ -149,12 +198,17 @@ def print_comparison_table(results):
 
 def main():
     tasks = [
-        ("Mackey-Glass (Chaotic)", mackey_glass(T=600, tau=17, noise=0.03, seed=1), False),
-        ("Mackey-Glass + Shock", mackey_glass(T=600, tau=17, noise=0.03, seed=1), True),
-        ("NARMA-10 (Chaotic)", narma10(T=600, noise=0.03, seed=2), False),
-        ("NARMA-10 + Shock", narma10(T=600, noise=0.03, seed=2), True),
+        ("Mackey-Glass (Chaotic)", mackey_glass(T=600, tau=17, noise=0.03, seed=1), False, False),
+        ("Mackey-Glass + Shock", mackey_glass(T=600, tau=17, noise=0.03, seed=1), True, True),
+        ("NARMA-10 (Chaotic)", narma10(T=600, noise=0.03, seed=2), False, False),
+        ("NARMA-10 + Shock", narma10(T=600, noise=0.03, seed=2), True, False),
     ]
-    results = [benchmark_task(name, series, perturb=p) for name, series, p in tasks]
+    results = []
+    for name, series, p, trace in tasks:
+        res = benchmark_task(name, series, perturb=p, return_traces=trace)
+        if trace and "traces" in res:
+            save_shock_figure(res["traces"])
+        results.append(res)
     print_comparison_table(results)
 
 
