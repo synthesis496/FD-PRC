@@ -40,7 +40,7 @@ jobs:
         run: |
           echo "# FD-PRC Benchmark Results" > RESULTS.md
           echo "" >> RESULTS.md
-          echo "_Last updated automatically by GitHub Actions on \$(date -u +'%Y-%m-%d %H:%M:%S UTC')_" >> RESULTS.md
+          echo "_Last updated automatically by GitHub Actions on $(date -u +'%Y-%m-%d %H:%M:%S UTC')_" >> RESULTS.md
           echo "" >> RESULTS.md
           echo '```text' >> RESULTS.md
           python scripts/benchmark_blueprint.py >> RESULTS.md
