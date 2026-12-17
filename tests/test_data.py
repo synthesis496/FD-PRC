@@ -55,3 +55,19 @@ def test_feature_scaler_uses_only_fitted_statistics():
     np.testing.assert_allclose(scaler.mean, train.mean(axis=0))
     shifted = scaler.transform(train + 100.0)
     assert np.all(shifted > 0.99)
+
+
+def test_folded_pooling_matches_split_for_uneven_feature_counts():
+    from fdprc.data import _apply_ufold_mirror_compression
+
+    rng = np.random.default_rng(42)
+    for width in (31, 64, 77, 96, 129):
+        state = rng.normal(size=(5, width))
+        half = width // 2
+        first = state[:, :half]
+        mirror = state[:, width - 1:width - 1 - half:-1]
+        folded = np.column_stack((0.5 * (first - mirror), first * mirror))
+        expected = (np.column_stack([part.mean(axis=1)
+                                     for part in np.array_split(folded, 32, axis=1)])
+                    if folded.shape[1] >= 32 else folded)
+        np.testing.assert_allclose(_apply_ufold_mirror_compression(state), expected)

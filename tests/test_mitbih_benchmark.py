@@ -68,9 +68,10 @@ def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_pa
         np.testing.assert_array_equal(result["flatlines"][start:start + 15],
                                       [False, False] + [True] * 13)
         assert not result["flatlines"][start + 15]
-        held = result["accepted_inputs"][start + 2:start + 15]
-        np.testing.assert_allclose(held, held[0])
-        assert held[0] != 0
+        rollout = slice(start + 2, start + 15)
+        accepted = result["accepted_inputs"][rollout]
+        np.testing.assert_allclose(accepted, result["forecasts"][rollout])
+        assert np.ptp(accepted) > 0.01
     assert not np.any(result["flatlines"][5000:] & ~dropouts[5000:])
     figure = tmp_path / "figure.svg"
     benchmark.save_figure(result, figure)
@@ -104,28 +105,23 @@ def test_gate_counts_beat_false_alarms_separately():
     assert scores["eligible_beats"] == scores["beat_false_alarms"] == 1
 
 
-def test_streaming_forecast_features_match_collect():
-    class IdentityScaler:
-        def transform(self, features):
-            return features
+def test_shared_stream_matches_collect_and_runs_one_state_update_per_sample(monkeypatch):
+    inputs = 0.1 * np.sin(np.arange(160) * 0.2)
+    inputs[120:135] = 0
+    step_calls = []
+    original = benchmark.FDReservoir.step
 
-    class RecordingReadout:
-        def __init__(self):
-            self.rows = []
+    def counted(self, value, index, **kwargs):
+        step_calls.append(index)
+        return original(self, value, index, **kwargs)
 
-        def predict(self, features):
-            self.rows.append(features[0].copy())
-            return np.zeros(1)
-
-    inputs = 0.1 * np.sin(np.arange(25) * 0.2)
-    forecast_reservoir = benchmark.FDReservoir(seed=42, multi_timescale=True,
-                                                complex_modes=True)
-    readout = RecordingReadout()
-    healing = benchmark.ForecastHealing(forecast_reservoir.psi, forecast_reservoir,
-                                       IdentityScaler(), readout, flatline_window=3)
-    for i, value in enumerate(inputs):
-        healing.prepare_input(value, i)
+    monkeypatch.setattr(benchmark.FDReservoir, "step", counted)
+    _, healing, actual, forecasts = benchmark.shared_healed_predict(inputs, inputs, 100, 42, 3)
+    assert step_calls == list(range(len(inputs)))
+    assert any(healing.flatline_history[122:135])
+    reservoir = benchmark.FDReservoir(seed=42, multi_timescale=True, complex_modes=True)
     expected = benchmark.collect(
-        benchmark.FDReservoir(seed=42, multi_timescale=True, complex_modes=True),
-        inputs, standardize=False)
-    np.testing.assert_allclose(readout.rows, expected, atol=1e-12)
+        reservoir, inputs, heal=benchmark.HealingLayer(reservoir.psi, adaptive=True,
+                                                        warmup=50, flatline_window=3),
+        standardize=False, input_predictions=forecasts)
+    np.testing.assert_allclose(actual, expected, atol=1e-12)

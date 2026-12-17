@@ -234,6 +234,23 @@ def test_optimized_collect_matches_original_exactly(multi_timescale):
     np.testing.assert_array_equal(actual, expected)
 
 
+def test_cached_multiscale_coefficients_follow_parameter_and_timestep_changes():
+    reservoir = FDReservoir(seed=4, multi_timescale=True, complex_modes=True)
+    for dt, radius, gamma in [(0.1, 0.95, 0.35), (0.2, 0.95, 0.35),
+                              (0.2, 0.8, 0.25), (0.1, 0.8, 0.25)]:
+        reservoir.spectral_radius = radius
+        reservoir.gamma = gamma
+        reservoir.block_gammas[0] += 0.01
+        reservoir._mode_phases[0] += 0.01
+        rate, pole, gain = reservoir._multiscale_kinetics(dt)
+        expected_rate = np.repeat(radius * -np.expm1(-reservoir.block_gammas * dt),
+                                  reservoir.d)
+        phase = reservoir._mode_phases * dt * gamma * radius / (0.035 * 0.95)
+        np.testing.assert_array_equal(rate, expected_rate)
+        np.testing.assert_array_equal(pole, (1.0 - expected_rate) * np.exp(1j * phase))
+        assert gain == 3.0 * radius * -np.expm1(-gamma * dt)
+
+
 def test_multitimescale_limit_cycle_feedback_is_explicit_and_bounded():
     reservoir = FDReservoir(seed=4, multi_timescale=True, limit_cycle_feedback=0.1)
     without = FDReservoir(seed=4, multi_timescale=True)
