@@ -15,7 +15,7 @@ The animation is one seeded Mackey–Glass example. Both models receive the same
 * **Shock recovery:** In Figure 3, the input gate detects a +15 impulse; first-20-step MAE is 0.0995 with adaptive healing versus 0.1234 without it. This is one simulated sequence.
 * **Memory:** On the Figure 8 seed, the opt-in complex-mode FD linear/quadratic capacities are 32.133/11.237, versus 2.623/0.923 for the previous multi-timescale mode and 9.724/3.480 for the ESN. FD has 64 complex components (128 real coordinates), versus 64 real ESN states; these are not equal real degrees of freedom.
 * **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.0926 for the FD prediction versus 0.1275 for the corrupted input. The innovation gate detects all four injected motion spikes with no additional normal-waveform triggers in this seed. The readout is trained on paired clean/noisy samples and then frozen; this is not a validated artifact detector.
-* **MIT-BIH ECG:** On one real record with simulated faults, closed-loop healing has **0.0832 mV** held-out RMSE versus **0.0718 mV** without healing, **0.0667 mV** for an ESN, and **0.1051 mV** for the corrupted input. It reduces error on the beat-overlapping outage but worsens aggregate outage error versus the previous hold strategy. Total healed runtime is **562 ms**, above the 300 ms target. This is not a clinical validation; see the [protocol and results](RESULTS.md#mit-bih-real-ecg-with-injected-faults).
+* **MIT-BIH ECG:** On one real record with simulated faults, FD + healing + a training-derived template prior achieves **0.0586 mV** held-out RMSE and **0.1720 mV** flatline RMSE, versus **0.0667/0.4638 mV** for the standard ESN. With both compiled, warm runtimes are **24.0 ms** versus **8.8 ms** for the ESN; compilation costs are additional. This hybrid uses supervised training templates unavailable to the ESN and is not clinically validated. See the [protocol and limitations](RESULTS.md#mit-bih-real-ecg-with-injected-faults).
 
 ![Blind blackout forecast comparison](docs/figures/fig10_blind_blackout.svg)
 
@@ -82,6 +82,8 @@ python scripts/fig10_blind_blackout.py
 python examples/ecg_denoising.py
 python -m pip install -e ".[realdata]"
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/mitbih_benchmark.py
+python -m pip install -e ".[accelerated]"
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/mitbih_benchmark.py --offline --backend numba
 python scripts/benchmark_blueprint.py
 python scripts/verify_physics.py
 python -m pytest -q

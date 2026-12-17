@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import sys
 from time import perf_counter
+from typing import NamedTuple
 import warnings
 
 import matplotlib
@@ -15,11 +16,17 @@ from fdprc import FDReservoir, FeatureScaler, HealingLayer, RidgeReadout, collec
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "examples"))
 from fig8_autonomous_attractor import StandardESN
 
 FIXTURE = ROOT / "examples" / "mitbih_100_excerpt.npz"
 SAMPLE_RATE = 360
 BEAT_SYMBOLS = frozenset("NLRBAaJSVrFejnE/fQ?")
+
+
+class GateTrace(NamedTuple):
+    input_gate_history: np.ndarray
+    flatline_history: np.ndarray
 
 
 def load_record(offline=False):
@@ -83,18 +90,94 @@ def _ridge_predict(raw, clean, train_len):
     return readout.predict(features)
 
 
-def shared_healed_predict(observed, clean, train_len, seed, flatline_window):
-    """Run one reservoir continuously; train both readouts before held-out rollout."""
+def validate_templates(clean, train_len=5000):
+    """Compare template candidates using only a split of the training portion."""
+    clean = np.asarray(clean, dtype=float)[:train_len]
+    split = int(0.56 * len(clean))
+    if clean.ndim != 1 or len(clean) < 500 or not np.isfinite(clean).all():
+        raise ValueError("validation requires at least 500 finite training samples")
+    rng = np.random.default_rng(42)
+    observed = (clean + rng.normal(0, 0.035, len(clean))
+                + 0.035 * np.sin(np.arange(len(clean)) * 2 * np.pi * 0.3 / SAMPLE_RATE))
+    starts = np.arange(split + 60, len(clean) - 20, 35)
+    scores = {
+        "hold": float(np.sqrt(np.mean([
+            (clean[start:start + 15] - observed[start - 1]) ** 2 for start in starts
+        ])))
+    }
+    for context in (16, 32, 64):
+        histories = np.lib.stride_tricks.sliding_window_view(observed[:split], context)[:-15]
+        futures = np.lib.stride_tricks.sliding_window_view(clean[:split], 15)[context:]
+        for neighbors in (1, 5, 20, 50):
+            errors = []
+            for start in starts:
+                history = observed[start - context:start]
+                distances = np.sum((histories - history) ** 2, axis=1)
+                nearest = np.argsort(distances, kind="stable")[:neighbors]
+                prediction = futures[nearest].mean(axis=0)
+                errors.extend((clean[start:start + 15] - prediction) ** 2)
+            scores[(context, neighbors)] = float(np.sqrt(np.mean(errors)))
+    return scores
+
+
+def _validate_healed_inputs(observed, clean, train_len, flatline_window, damping):
+    observed = np.asarray(observed, dtype=float)
+    clean = np.asarray(clean, dtype=float)
+    if (observed.ndim != 1 or clean.shape != observed.shape
+            or not isinstance(train_len, (int, np.integer))
+            or not 100 <= train_len < len(observed)
+            or not np.isfinite(observed).all()
+            or not np.isfinite(clean[:train_len]).all()):
+        raise ValueError("signals must match and contain finite training data and observations")
+    if (isinstance(flatline_window, (bool, np.bool_))
+            or not isinstance(flatline_window, (int, np.integer))
+            or flatline_window < 0 or flatline_window == 1):
+        raise ValueError("flatline_window must be zero or an integer of at least two")
+    if not np.isfinite(damping) or not 0 <= damping <= 1:
+        raise ValueError("damping must be finite and in [0, 1]")
+    return observed, clean
+
+
+def shared_healed_predict(observed, clean, train_len, seed, flatline_window, damping=0.25):
+    """Run one reservoir with training-only nearest-history flatline recovery."""
+    observed, clean = _validate_healed_inputs(
+        observed, clean, train_len, flatline_window, damping)
     reservoir = FDReservoir(seed=seed, multi_timescale=True, complex_modes=True)
     healing = HealingLayer(reservoir.psi, adaptive=True, warmup=50,
                            flatline_window=flatline_window)
     raw = np.empty((len(observed), 46))
     forecasts = np.empty(len(observed))
     delays = np.zeros(10)
+    run_forecast = float(observed[0])
+    template = None
+    histories = np.lib.stride_tricks.sliding_window_view(observed[:train_len], 64)
+    histories = histories[:max(0, train_len - 32 - 64 + 1)]
+    futures = np.lib.stride_tricks.sliding_window_view(clean[:train_len], 32)[64:]
 
     def step(index, forecast):
+        nonlocal run_forecast, template
+        value = float(observed[index])
+        if (healing._flatline_anchor is None
+                or abs(value - healing._flatline_anchor) > healing.flatline_tolerance):
+            run_forecast = forecast
+            template = None
+        elif (flatline_window and healing._flatline_count + 1 >= flatline_window
+              and healing._input_observations >= healing.warmup):
+            forecast = damping * forecast + (1.0 - damping) * run_forecast
+            run_start = index - healing._flatline_count
+            if (healing._flatline_count + 1 == flatline_window and index >= train_len
+                    and run_start >= 64 and len(histories) >= 20):
+                history = raw[run_start - 64:run_start, 32]
+                distances = np.sum((histories - history) ** 2, axis=1)
+                nearest = np.argsort(distances, kind="stable")[:20]
+                template = futures[nearest].mean(axis=0)
+            horizon = index - run_start
+            if template is not None and horizon < len(template):
+                forecast = template[horizon]
+        else:
+            template = None
         forecasts[index] = forecast
-        state = reservoir.step(float(observed[index]), index, heal=healing,
+        state = reservoir.step(value, index, heal=healing,
                                input_prediction=forecast)
         delays[1:] = delays[:-1].copy()
         delays[0] = reservoir.last_input_value
@@ -118,7 +201,56 @@ def shared_healed_predict(observed, clean, train_len, seed, flatline_window):
         features = np.tanh(np.clip((raw[i] - scaler.mean) / scaler.std, -5.0, 5.0))
         forecast = float(features @ forecast_readout.w + forecast_readout.bias)
     prediction = readout.predict(scaler.transform(raw))
-    return prediction, healing, raw, forecasts
+    mask = np.asarray(healing.flatline_history, dtype=bool)
+    mask[:train_len] = False
+    prediction[mask] = forecasts[mask]
+    trace = GateTrace(np.asarray(healing.input_gate_history), np.asarray(healing.flatline_history))
+    return prediction, trace, raw, forecasts
+
+
+def compiled_healed_predict(observed, clean, train_len, seed, flatline_window, damping=0.25):
+    """Compiled equivalent of the benchmark's fixed complex FD/healing configuration."""
+    from _mitbih_numba import healed_segment
+
+    observed, clean = _validate_healed_inputs(
+        observed, clean, train_len, flatline_window, damping)
+    reservoir = FDReservoir(seed=seed, multi_timescale=True, complex_modes=True)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=50,
+                           flatline_window=flatline_window)
+    _, pole, gain = reservoir._multiscale_kinetics(0.1)
+    n = len(observed)
+    raw = np.empty((n, 46))
+    forecasts = np.empty(n)
+    gates = np.empty(n)
+    flatlines = np.empty(n, dtype=np.bool_)
+    psi = reservoir.psi.copy()
+    psi_ref = healing.psi_ref.copy()
+    z_history = np.zeros(n)
+    stats = np.zeros(15)
+    stats[12] = observed[0]
+    delays = np.zeros(10)
+
+    def run(start, stop, mean, scale, weights, bias):
+        healed_segment(observed, start, stop, train_len, flatline_window, psi,
+                       reservoir._reference, psi_ref, pole, reservoir.w_in,
+                       reservoir._quadratic_input_weights, gain, z_history, stats,
+                       delays, raw, forecasts, gates, flatlines, mean, scale, weights, bias,
+                       damping, clean[:train_len], template)
+
+    zeros, ones = np.zeros(46), np.ones(46)
+    template = np.zeros(32)
+    run(0, train_len, zeros, ones, zeros, 0.0)
+    scaler = FeatureScaler().fit(raw[:train_len])
+    training = scaler.transform(raw[:train_len])
+    forecast_readout = RidgeReadout(alpha=1.0).fit(training[:-1], clean[1:train_len])
+    readout = RidgeReadout(alpha=1.0).fit(training, clean[:train_len])
+    stats[12] = float(forecast_readout.predict(training[-1:])[0])
+    run(train_len, n, scaler.mean, scaler.std, forecast_readout.w, forecast_readout.bias)
+    prediction = readout.predict(scaler.transform(raw))
+    mask = flatlines.copy()
+    mask[:train_len] = False
+    prediction[mask] = forecasts[mask]
+    return prediction, GateTrace(gates, flatlines), raw, forecasts
 
 
 def gate_scores(gate, spikes, dropouts, beats, train_len, radius=18):
@@ -141,15 +273,17 @@ def gate_scores(gate, spikes, dropouts, beats, train_len, radius=18):
             "beat_false_alarms": flagged_beats, "eligible_beats": eligible}
 
 
-def run_benchmark(clean, beats, train_len=5000, seed=42):
+def run_benchmark(clean, beats, train_len=5000, seed=42, backend="python"):
     """Fit on paired training samples; use causal features and frozen readouts in test."""
+    if backend not in ("python", "numba"):
+        raise ValueError("backend must be 'python' or 'numba'")
     clean = np.asarray(clean, dtype=float)
     observed, spikes, dropouts = corrupt(clean, beats, train_len, seed)
     predictions, timings = {}, {}
     def make_fd():
         return FDReservoir(seed=seed, multi_timescale=True, complex_modes=True)
 
-    models = (("FD + healing", make_fd, 3),
+    models = (("FD + healing + template", make_fd, 3),
               ("FD + healing (spike only)", make_fd, 0),
               ("FD without healing", make_fd, None),
               ("ESN", lambda: StandardESN(dim=32, seed=seed), None))
@@ -157,8 +291,14 @@ def run_benchmark(clean, beats, train_len=5000, seed=42):
     for name, make_reservoir, flatline_window in models:
         start = perf_counter()
         if flatline_window is not None:
-            prediction, healing, raw, forecasts = shared_healed_predict(
+            healed = compiled_healed_predict if backend == "numba" else shared_healed_predict
+            prediction, healing, raw, forecasts = healed(
                 observed, clean, train_len, seed, flatline_window)
+        elif name == "ESN" and backend == "numba":
+            from _mitbih_numba import esn_features
+            reservoir = make_reservoir()
+            raw = esn_features(observed, reservoir.weights, reservoir.input_weights)
+            prediction = _ridge_predict(raw, clean, train_len)
         else:
             raw = collect(make_reservoir(), observed, standardize=False)
             prediction = _ridge_predict(raw, clean, train_len)
@@ -166,7 +306,7 @@ def run_benchmark(clean, beats, train_len=5000, seed=42):
             raise ValueError(f"{name} produced {raw.shape[1]} features, expected 46")
         predictions[name] = prediction
         timings[name] = 1000 * (perf_counter() - start)
-        if name == "FD + healing":
+        if name == "FD + healing + template":
             gate = np.asarray(healing.input_gate_history) >= 0.5
             flatlines = np.asarray(healing.flatline_history)
             accepted_inputs = raw[:, -14]
@@ -197,11 +337,11 @@ def run_benchmark(clean, beats, train_len=5000, seed=42):
             "accepted_inputs": accepted_inputs, "forecasts": applied_forecasts,
             "predictions": predictions,
             "metrics": metrics, "gate_scores": gate_scores(gate, spikes, dropouts, beats, train_len),
-            "train_len": train_len}
+            "train_len": train_len, "backend": backend}
 
 
 def print_results(result, source):
-    print(f"MIT-BIH {source}; MLII, 360 Hz, train={result['train_len']}, "
+    print(f"MIT-BIH {source}; MLII, 360 Hz; {result['backend']} backend; train={result['train_len']}, "
           f"test={len(result['clean']) - result['train_len']}")
     print(f"{'Model':24} {'RMSE mV':>9} {'SNR gain dB':>12} {'Dropout RMSE':>13} {'Time ms':>10}")
     for name, score in result["metrics"].items():
@@ -221,13 +361,14 @@ def print_results(result, source):
     starts = np.flatnonzero(result["dropouts"] & ~np.r_[False, result["dropouts"][:-1]])
     for start in starts:
         sl = slice(start, start + 15)
-        error = np.sqrt(np.mean((result["predictions"]["FD + healing"][sl]
+        error = np.sqrt(np.mean((result["predictions"]["FD + healing + template"][sl]
                                  - result["clean"][sl]) ** 2))
         beat = np.any((result["beats"] >= start) & (result["beats"] < start + 15))
-        print(f"  Flatline at sample {start}: FD + healing RMSE={error:.4f} mV"
+        print(f"  Flatline at sample {start}: FD + healing + template RMSE={error:.4f} mV"
               f"{' (annotated beat)' if beat else ''}")
     print("Runtime includes model setup, feature extraction, readout fitting and inference; "
-          "excludes data loading, fault injection, scoring and plotting.")
+          "excludes data loading, fault injection, scoring and plotting"
+          + (" and JIT compilation." if result["backend"] == "numba" else "."))
 
 
 def save_figure(result, path):
@@ -242,8 +383,8 @@ def save_figure(result, path):
         seconds = index / SAMPLE_RATE
         ax.plot(seconds, observed[index], color="#a8b1bd", lw=1, label="Corrupted input")
         ax.plot(seconds, clean[index], color="#192d46", lw=1.4, label="Patient reference")
-        ax.plot(seconds, result["predictions"]["FD + healing"][index],
-                color="#d1492f", lw=1.1, label="FD + healing")
+        ax.plot(seconds, result["predictions"]["FD + healing + template"][index],
+                color="#d1492f", lw=1.1, label="FD + healing + template")
         ax.fill_between(seconds, 0, 1, where=result["gate"][index],
                         transform=ax.get_xaxis_transform(), color="#e5a700", alpha=0.2,
                         label="Input gate ≥ 0.5")
@@ -268,9 +409,29 @@ def save_figure(result, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="use the bundled PhysioNet excerpt")
+    parser.add_argument("--backend", choices=("python", "numba"), default="python",
+                        help="execution backend; numba requires the accelerated extra")
+    parser.add_argument("--validate-templates", action="store_true",
+                        help="run the training-only template validation instead of the benchmark")
     args = parser.parse_args()
     clean, beats, source = load_record(offline=args.offline)
-    result = run_benchmark(clean, beats)
+    if args.validate_templates:
+        for candidate, score in validate_templates(clean).items():
+            print(f"{str(candidate):>12}: RMSE {score:.4f} mV")
+        return
+    if args.backend == "numba":
+        from _mitbih_numba import esn_features
+        probe = np.linspace(-0.2, 0.2, 160)
+        start = perf_counter()
+        compiled_healed_predict(probe, probe, 100, 42, 3)
+        fd_startup = 1000 * (perf_counter() - start)
+        start = perf_counter()
+        reservoir = StandardESN(dim=32, seed=42)
+        esn_features(probe, reservoir.weights, reservoir.input_weights)
+        esn_startup = 1000 * (perf_counter() - start)
+        print(f"Numba first-call JIT/cache loading plus probe setup: FD {fd_startup:.1f} ms; "
+              f"ESN {esn_startup:.1f} ms (excluded from table; includes cache if present).")
+    result = run_benchmark(clean, beats, backend=args.backend)
     print_results(result, source)
     output = ROOT / "docs" / "figures" / "fig12_mitbih_real_ecg.svg"
     save_figure(result, output)

@@ -40,6 +40,15 @@ def test_source_fallback_and_live_record_parity(monkeypatch):
     assert "PhysioNet" in source
 
 
+def test_template_validation_only_reads_training_portion():
+    clean, _, _ = benchmark.load_record(offline=True)
+    scores = benchmark.validate_templates(clean, train_len=1000)
+    changed = clean.copy()
+    changed[1000:] = np.nan
+    assert scores == benchmark.validate_templates(changed, train_len=1000)
+    assert np.isfinite(list(scores.values())).all()
+
+
 def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_path):
     clean, beats, _ = benchmark.load_record(offline=True)
     observed, spikes, dropouts = benchmark.corrupt(clean, beats, 5000)
@@ -53,7 +62,7 @@ def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_pa
 
     result = benchmark.run_benchmark(clean, beats)
     assert set(result["metrics"]) == {
-        "FD + healing", "FD + healing (spike only)", "FD without healing", "ESN",
+        "FD + healing + template", "FD + healing (spike only)", "FD without healing", "ESN",
         "Causal 10-tap ridge", "Corrupted input"
     }
     for metric in result["metrics"].values():
@@ -125,3 +134,41 @@ def test_shared_stream_matches_collect_and_runs_one_state_update_per_sample(monk
                                                         warmup=50, flatline_window=3),
         standardize=False, input_predictions=forecasts)
     np.testing.assert_allclose(actual, expected, atol=1e-12)
+
+
+def test_compiled_backend_matches_python_and_ignores_test_targets():
+    pytest.importorskip("numba")
+    clean, _, _ = benchmark.load_record(offline=True)
+    clean = clean[:1800]
+    observed = clean + np.random.default_rng(42).normal(0, 0.035, len(clean))
+    observed[1200:1215] = 0.0
+    observed[1600:1645] = 0.25
+    observed[1500] += 2.0
+    dropouts = np.zeros(len(clean), dtype=bool)
+    dropouts[1200:1215] = True
+    python = benchmark.shared_healed_predict(observed, clean, 1000, 42, 3)
+    compiled = benchmark.compiled_healed_predict(observed, clean, 1000, 42, 3)
+    for index in (0, 2, 3):
+        np.testing.assert_allclose(compiled[index], python[index], rtol=1e-9, atol=1e-10)
+    np.testing.assert_allclose(compiled[1].input_gate_history, python[1].input_gate_history,
+                               rtol=1e-9, atol=1e-10)
+    np.testing.assert_array_equal(compiled[1].flatline_history, python[1].flatline_history)
+    assert np.any(dropouts & compiled[1].flatline_history)
+    assert np.all(compiled[1].flatline_history[1602:1645])
+    assert np.isfinite(compiled[3][1602:1645]).all()
+    changed = clean.copy()
+    changed[1000:] = np.nan
+    altered = benchmark.compiled_healed_predict(observed, changed, 1000, 42, 3)
+    np.testing.assert_array_equal(compiled[0], altered[0])
+
+
+def test_compiled_esn_matches_unmodified_collect():
+    pytest.importorskip("numba")
+    from _mitbih_numba import esn_features
+
+    inputs = np.random.default_rng(42).normal(size=300)
+    esn = benchmark.StandardESN(dim=32, seed=42)
+    accelerated = esn_features(inputs, esn.weights, esn.input_weights)
+    expected = benchmark.collect(benchmark.StandardESN(dim=32, seed=42),
+                                 inputs, standardize=False)
+    np.testing.assert_allclose(accelerated, expected, rtol=1e-10, atol=1e-12)
