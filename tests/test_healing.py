@@ -155,6 +155,49 @@ def test_periodic_innovation_baseline_does_not_learn_shocks():
     assert healing._input_var == pytest.approx(variance)
 
 
+@pytest.mark.parametrize("flat_value", [0.0, 0.35])
+def test_opt_in_flatline_substitution_is_causal_and_stops_at_recovery(flat_value):
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=4,
+                           flatline_window=3, flatline_tolerance=1e-4)
+    for i, value in enumerate([0.1, 0.2, 0.1, 0.2]):
+        healing.prepare_input(value, i, prediction=value)
+    for i, value in enumerate([flat_value, flat_value + 0.00005], start=4):
+        healing.prepare_input(value, i, prediction=value)
+        assert not healing.last_flatline
+    before = (healing._input_mean, healing._input_var, healing._input_observations)
+    for i in range(6, 19):
+        assert healing.prepare_input(flat_value, i, prediction=0.7) == pytest.approx(0.7)
+        assert healing.last_flatline and healing.last_input_gate == 1.0
+    assert (healing._input_mean, healing._input_var, healing._input_observations) == before
+    healing.prepare_input(flat_value + 0.2, 19, prediction=flat_value + 0.2)
+    assert not healing.last_flatline
+    assert not healing.last_input_anomaly
+    assert healing.input_gate_history[-1] < 0.5
+
+
+def test_flatline_detection_is_disabled_by_default():
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=4)
+    for i in range(20):
+        assert healing.prepare_input(0.25, i, prediction=0.25) == pytest.approx(0.25)
+    assert not any(healing.flatline_history)
+
+
+def test_flatline_substitution_reaches_reservoir_and_delay_features():
+    signal = np.r_[0.5 + 0.1 * np.sin(np.arange(20)), np.zeros(15), 0.4]
+    predictions = signal.copy()
+    predictions[20:35] = 0.7
+    reservoir = FDReservoir(seed=4, multi_timescale=True)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=10, flatline_window=3)
+    raw = collect(reservoir, signal, heal=healing, standardize=False,
+                  input_predictions=predictions)
+    accepted = raw[:, -14]
+    np.testing.assert_array_equal(accepted[22:35], np.full(13, 0.7))
+    for delay in range(10):
+        np.testing.assert_array_equal(raw[delay:, -14 + delay], accepted[:len(signal) - delay])
+    assert reservoir._input_mean == pytest.approx(accepted.mean())
+    assert not healing.last_flatline
+
+
 def test_collect_sanitizes_consecutive_input_outliers_in_all_delay_lines():
     signal = np.full(30, 0.1)
     signal[12:14] = [15.1, -14.9]
@@ -209,6 +252,9 @@ def test_autonomous_seed_uses_sanitized_delay_features():
 @pytest.mark.parametrize("kwargs", [
     {"adaptive": "yes"}, {"warmup": 1}, {"anomaly_threshold": 0},
     {"gamma_heal": -1}, {"alpha": 0}, {"alpha": 1.1}, {"k": 0},
+    {"flatline_window": 1}, {"flatline_window": -1}, {"flatline_window": True},
+    {"flatline_window": 2.5}, {"flatline_tolerance": -1},
+    {"flatline_tolerance": np.nan},
 ])
 def test_invalid_adaptive_configuration(kwargs):
     with pytest.raises(ValueError):

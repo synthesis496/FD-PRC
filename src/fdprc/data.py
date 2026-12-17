@@ -108,6 +108,21 @@ def _apply_ufold_mirror_compression(states, target_dim=32):
     return folded
 
 
+def _input_features(accepted_inputs):
+    """Causal input delays and bilinear products used by collected features."""
+    input_features = np.zeros((len(accepted_inputs), len(_INPUT_DELAYS)), dtype=float)
+    for column, delay in enumerate(_INPUT_DELAYS):
+        if delay == 0:
+            input_features[:, column] = accepted_inputs
+        elif delay < len(accepted_inputs):
+            input_features[delay:, column] = accepted_inputs[:-delay]
+    fib_pairs = ((0, 1), (0, 3), (0, 5), (0, 9))
+    cross_features = np.column_stack([
+        input_features[:, a] * input_features[:, b] for a, b in fib_pairs
+    ])
+    return np.column_stack((input_features, cross_features))
+
+
 def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
             standardize=True, input_predictions=None):
     """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
@@ -125,8 +140,8 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
       and applied to every row (leakage-free).
     - neither: statistics use the whole sequence (legacy, not leakage-free).
 
-    With adaptive healing, detected input anomalies are replaced by the last
-    accepted input in both the reservoir conditioner and explicit delay terms.
+    With adaptive healing, detected input anomalies are blended toward a
+    prediction in both the reservoir conditioner and explicit delay terms.
     No input anomalies are detected during the healing warmup.
     Optional ``input_predictions`` supplies the causal one-step-ahead forecast
     for each sample; without it, the healer extrapolates recent accepted inputs.
@@ -160,20 +175,7 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     states = np.asarray(states, dtype=float)
     folded_states = _apply_ufold_mirror_compression(states, target_dim=32)
 
-    input_features = np.zeros((len(inputs), len(_INPUT_DELAYS)), dtype=float)
-    for column, delay in enumerate(_INPUT_DELAYS):
-        if delay == 0:
-            input_features[:, column] = accepted_inputs
-        elif delay < len(inputs):
-            input_features[delay:, column] = accepted_inputs[:-delay]
-
-    # Bilinear Fibonacci cross-couplings for nonlinear memory tasks (e.g. NARMA-10)
-    fib_pairs = ((0, 1), (0, 3), (0, 5), (0, 9))
-    cross_features = np.column_stack([
-        input_features[:, a] * input_features[:, b] for a, b in fib_pairs
-    ])
-
-    raw = np.column_stack((folded_states, input_features, cross_features))
+    raw = np.column_stack((folded_states, _input_features(accepted_inputs)))
     if not standardize:
         return raw
     if scaler is not None:

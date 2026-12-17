@@ -11,10 +11,13 @@ class HealingLayer:
     input innovations are soft-gated against a robust EMA baseline. Detected
     inputs are blended toward their prediction before entering delay features
     and the reservoir's input conditioner.
+    ``flatline_window`` optionally replaces repeated raw samples with the
+    supplied prediction after that many samples; zero disables this detector.
     """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
-                 warmup=30, alpha=0.02, k=10.0):
+                 warmup=30, alpha=0.02, k=10.0, flatline_window=0,
+                 flatline_tolerance=1e-6):
         if not isinstance(adaptive, (bool, np.bool_)):
             raise ValueError("adaptive must be a boolean")
         if not np.isfinite(gamma_heal) or gamma_heal < 0:
@@ -27,6 +30,12 @@ class HealingLayer:
             raise ValueError("alpha must be finite and in (0, 1]")
         if not np.isfinite(k) or k <= 0:
             raise ValueError("k must be finite and positive")
+        if (isinstance(flatline_window, (bool, np.bool_))
+                or not isinstance(flatline_window, (int, np.integer))
+                or flatline_window == 1 or flatline_window < 0):
+            raise ValueError("flatline_window must be zero or an integer of at least 2")
+        if not np.isfinite(flatline_tolerance) or flatline_tolerance < 0:
+            raise ValueError("flatline_tolerance must be finite and non-negative")
         self.reference = np.array(initial_psi, dtype=complex, copy=True)
         self.reference /= np.linalg.norm(self.reference) + 1e-12
         self.gamma_heal = gamma_heal
@@ -39,6 +48,12 @@ class HealingLayer:
         self.warmup = int(warmup)
         self.alpha = float(alpha)
         self.k = float(k)
+        self.flatline_window = int(flatline_window)
+        self.flatline_tolerance = float(flatline_tolerance)
+        self._flatline_anchor = None
+        self._flatline_count = 0
+        self.last_flatline = False
+        self.flatline_history = []
         self.psi_ref = self.reference.copy()
         self._innovation_mean = 0.0
         self._innovation_var = 0.0
@@ -143,7 +158,30 @@ class HealingLayer:
         if not self.adaptive:
             self.last_input_value = value
             return value
-        gate = self._input_excess(value, t_idx, prediction)
+        if self.flatline_window:
+            if (self._flatline_anchor is not None
+                    and abs(value - self._flatline_anchor) <= self.flatline_tolerance):
+                self._flatline_count += 1
+            else:
+                self._flatline_anchor = value
+                self._flatline_count = 1
+        self.last_flatline = (
+            self.flatline_window > 0
+            and self._flatline_count >= self.flatline_window
+            and self._input_observations >= self.warmup
+        )
+        self.flatline_history.append(self.last_flatline)
+        if self.last_flatline:
+            predicted = self._predict_input() if prediction is None else float(prediction)
+            if not np.isfinite(predicted):
+                raise ValueError("input prediction must be finite")
+            self.last_input_prediction = predicted
+            self.last_input_innovation = abs(value - predicted)
+            self.last_input_gate = gate = 1.0
+            self.last_input_anomaly = True
+            self.input_anomaly_count += 1
+        else:
+            gate = self._input_excess(value, t_idx, prediction)
         self.input_gate_history.append(gate)
         predicted = self.last_input_prediction
         accepted = value * (1.0 - gate) + predicted * gate
