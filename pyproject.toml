@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
+demo = ["streamlit>=1.30"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }

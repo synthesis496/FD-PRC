@@ -9,6 +9,19 @@
 
 FD-PRC is a numerical reservoir-computing framework combining Fibonacci-inspired timing, dissipative dynamics, mirror folding, an optional healing layer, and bounded state updates. A fixed nonlinear reservoir transforms a signal into features for linear readouts; the implementation is a simulation, not an interface to physical hardware.
 
+![Animated comparison of shock recovery with and without healing](docs/figures/healing_demo.gif)
+
+The animation shows one seeded Mackey-Glass example: both reservoirs receive the same single input shock and use the same online Hebbian readout. The target is the unshocked noisy signal; each target is revealed **after** its prediction for supervised adaptation. The marker denotes the target step following the shocked input. This example does not establish that healing improves every task or shock.
+
+## Interactive Demo
+
+```bash
+python -m pip install -e ".[demo]"
+streamlit run examples/streamlit_app.py
+```
+
+Choose a signal, shock, reservoir parameters and healing setting, then use the replay slider to explore predictions, errors and state trajectories over time. Regenerate the animation with `python scripts/generate_hero_gif.py`.
+
 ## Empirical Validation & Benchmarks
 
 ### Figure 7: Chaotic Regime-Shift Tracking (FD-PRC vs. Standard ESN)
@@ -66,7 +79,7 @@ The following SVGs are tracked publication figures. The scripts write both PNG a
 
 ![Readout comparison](docs/figures/fig6_readout_compare.svg)
 
-`fig6_readout_compare.py` compares ridge, one-pass Hebbian, and zero-shot readouts on the same features. Despite the script's “Random” label, the current zero-shot implementation selects the current-input feature for this feature layout and calibrates it using training targets.
+`fig6_readout_compare.py` compares ridge, one-pass Hebbian, and zero-shot readouts on the same features. The zero-shot readout uses a seeded random projection calibrated using training targets.
 
 </details>
 
