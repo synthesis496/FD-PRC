@@ -29,6 +29,14 @@ class GateTrace(NamedTuple):
     flatline_history: np.ndarray
 
 
+class CrossRecordModel(NamedTuple):
+    seed: int
+    scaler: FeatureScaler
+    readout: RidgeReadout
+    forecast: RidgeReadout
+    step_threshold: float
+
+
 def load_record(offline=False):
     """Load record 100 MLII and beat annotations; use the identical local excerpt offline."""
     if not offline:
@@ -144,6 +152,110 @@ def calibrate_step_threshold(observed, train_len):
     if training.ndim != 1 or len(training) < 2 or not np.isfinite(training).all():
         raise ValueError("calibration requires at least two finite training observations")
     return float(np.quantile(np.abs(np.diff(training)), 0.999))
+
+
+def fit_cross_record_model(source_observed, source_reference, seed=42):
+    """Fit once using paired source-record samples; no target data is accepted."""
+    observed = np.asarray(source_observed, dtype=float)
+    reference = np.asarray(source_reference, dtype=float)
+    if (observed.ndim != 1 or observed.shape != reference.shape or len(observed) < 100
+            or not np.isfinite(observed).all() or not np.isfinite(reference).all()):
+        raise ValueError("source observations and reference must be matching finite training data")
+    reservoir = FDReservoir(seed=seed, multi_timescale=True, complex_modes=True)
+    healer = HealingLayer(reservoir.psi, adaptive=True, warmup=50, flatline_window=3)
+    raw = np.empty((len(observed), 46))
+    delays = np.zeros(10)
+    previous = float(observed[0])
+    for i, value in enumerate(observed):
+        state = reservoir.step(float(value), i, heal=healer, input_prediction=previous)
+        previous = reservoir.last_input_value
+        delays[1:] = delays[:-1].copy()
+        delays[0] = previous
+        first, mirror = state[:48], state[-1:47:-1]
+        raw[i, :16] = (0.5 * (first - mirror)).reshape(16, 3).mean(axis=1)
+        raw[i, 16:32] = (first * mirror).reshape(16, 3).mean(axis=1)
+        raw[i, 32:42] = delays
+        raw[i, 42:] = delays[0] * delays[[1, 3, 5, 9]]
+    scaler = FeatureScaler().fit(raw)
+    features = scaler.transform(raw)
+    return CrossRecordModel(
+        seed, scaler, RidgeReadout(alpha=1.0).fit(features, reference),
+        RidgeReadout(alpha=1.0).fit(features[:-1], reference[1:]),
+        calibrate_step_threshold(observed, len(observed)))
+
+
+def cross_record_predict(model, observed):
+    """Run a fresh causal state on a target stream, without target labels or fitting."""
+    reservoir = FDReservoir(seed=model.seed, multi_timescale=True, complex_modes=True)
+    healer = HealingLayer(reservoir.psi, adaptive=True, warmup=50, flatline_window=3,
+                          input_step_threshold=model.step_threshold)
+    raw = collect(reservoir, observed, heal=healer, standardize=False,
+                  forecaster=(model.scaler, model.forecast), flatline_damping=0.25)
+    return model.readout.predict(model.scaler.transform(raw)), GateTrace(
+        np.asarray(healer.input_gate_history), np.asarray(healer.flatline_history))
+
+
+def cross_record_targets(source, beats, offline=False):
+    """Load independent records or explicitly labeled transformations of held-out record 100."""
+    if not offline:
+        try:
+            import wfdb
+            import requests
+        except ImportError as exc:
+            warnings.warn(f"WFDB unavailable ({exc}); using shifted record 100 controls",
+                          RuntimeWarning)
+        else:
+            records = []
+            try:
+                for name in ("101", "103", "105"):
+                    record = wfdb.rdrecord(name, pn_dir="mitdb/1.0.0", sampto=10000,
+                                           channels=[0])
+                    ann = wfdb.rdann(name, "atr", pn_dir="mitdb/1.0.0", sampto=10000)
+                    if (record.fs != SAMPLE_RATE or record.units[0] != "mV"
+                            or record.sig_name[0] != "MLII"):
+                        raise ValueError(f"record {name} has unexpected channel, rate or units")
+                    signal = record.p_signal[:, 0]
+                    target_beats = np.array([s for s, symbol in zip(ann.sample, ann.symbol)
+                                             if symbol in BEAT_SYMBOLS], dtype=int)
+                    records.append((f"record {name}", signal, target_beats))
+            except (OSError, requests.exceptions.RequestException) as exc:
+                warnings.warn(f"PhysioNet unavailable ({exc}); using shifted record 100 controls",
+                              RuntimeWarning)
+            else:
+                return records
+    heldout = np.asarray(source, dtype=float)[5000:10000]
+    source_beats = np.asarray(beats, dtype=int)
+    source_beats = source_beats[(source_beats >= 5000) & (source_beats < 10000)] - 5000
+    if len(heldout) != 5000 or len(source_beats) < 2:
+        raise ValueError("shifted controls require the complete held-out record 100 excerpt")
+    records = []
+    for name, shift, gain, offset in (("shift A", 0, 0.8, 0.10),
+                                      ("shift B", 500, 1.2, -0.10),
+                                      ("shift C", 1000, 1.0, 0.20)):
+        base = gain * np.roll(heldout, shift) + offset
+        shifted_beats = np.sort((source_beats + shift) % len(heldout))
+        records.append((f"synthetic {name} (record 100 held-out)",
+                        np.tile(base, 2), np.r_[shifted_beats, shifted_beats + len(heldout)]))
+    return records
+
+
+def run_cross_record_benchmark(source, source_beats, offline=False, seed=42):
+    """Evaluate frozen record-100 readouts on independent records or labeled controls."""
+    source_observed, _, _ = corrupt(source, source_beats, 5000, seed)
+    model = fit_cross_record_model(source_observed[:5000], source[:5000], seed)
+    results = []
+    for name, target, beats in cross_record_targets(source, source_beats, offline=offline):
+        observed, spikes, dropouts = corrupt(target, beats, 1000, seed)
+        prediction, trace = cross_record_predict(model, observed)
+        scores = gate_scores(trace.input_gate_history >= 0.5, spikes, dropouts, beats, 1000)
+        error = prediction[1000:] - target[1000:]
+        results.append({"name": name, "rmse": float(np.sqrt(np.mean(error**2))),
+                        "input_rmse": float(np.sqrt(np.mean(
+                            (observed[1000:] - target[1000:])**2))),
+                        "flatline_rmse": float(np.sqrt(np.mean(
+                            (prediction[dropouts] - target[dropouts])**2))),
+                        "gate_scores": scores})
+    return model, results
 
 
 def shared_healed_predict(observed, clean, train_len, seed, flatline_window, damping=0.25,
@@ -434,10 +546,29 @@ def main():
                         help="execution backend; numba requires the accelerated extra")
     parser.add_argument("--legacy-gate", action="store_true",
                         help="disable the training-calibrated step-change guard")
+    parser.add_argument("--cross-record", action="store_true",
+                        help="train on record 100 and evaluate frozen readouts on other records")
     parser.add_argument("--validate-templates", action="store_true",
                         help="run the training-only template validation instead of the benchmark")
     args = parser.parse_args()
+    if args.cross_record and (args.backend != "python" or args.legacy_gate
+                              or args.validate_templates):
+        parser.error("--cross-record uses the Python backend and calibrated gate without templates")
     clean, beats, source = load_record(offline=args.offline)
+    if args.cross_record:
+        model, results = run_cross_record_benchmark(clean, beats, offline=args.offline)
+        print(f"Source: {source}, first 5,000 samples; fixed step threshold "
+              f"{model.step_threshold:.6f} mV.")
+        print("Target: first 1,000 samples warmup, remaining samples scored; "
+              "no target fitting or target labels in inference; no template repair.")
+        for result in results:
+            scores = result["gate_scores"]
+            print(f"{result['name']}: RMSE={result['rmse']:.5f} mV; "
+                  f"input RMSE={result['input_rmse']:.5f} mV; "
+                  f"flatline RMSE={result['flatline_rmse']:.5f} mV; "
+                  f"spike precision={scores['tp']}/{scores['flagged']}, "
+                  f"recall={scores['tp']}/{scores['spike_samples']}")
+        return
     if args.validate_templates:
         for candidate, score in validate_templates(clean).items():
             print(f"{str(candidate):>12}: RMSE {score:.4f} mV")

@@ -35,3 +35,10 @@ def test_blackout_training_and_sensor_input_are_separated(benchmark):
         benchmark.run_trial(3, train_end=950)
     with pytest.raises(ValueError, match="blackout_length"):
         benchmark.run_trial(3, blackout_length=0)
+
+
+def test_paired_sign_flip_test_and_shape_validation(benchmark):
+    assert benchmark.paired_permutation_pvalue([1, 2, 3], [0, 0, 0]) == pytest.approx(0.25)
+    assert benchmark.paired_permutation_pvalue([0, 0], [0, 0]) == 1.0
+    with pytest.raises(ValueError, match="matching"):
+        benchmark.paired_permutation_pvalue([1, 2], [1])

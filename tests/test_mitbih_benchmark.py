@@ -57,6 +57,70 @@ def test_gate_calibration_uses_only_training_observations():
     assert threshold == pytest.approx(np.quantile(np.abs(np.diff(observed[:100])), 0.999))
 
 
+def test_cross_record_model_is_frozen_and_causal(monkeypatch):
+    clean, beats, _ = benchmark.load_record(offline=True)
+    observed, _, _ = benchmark.corrupt(clean, beats, 5000)
+    model = benchmark.fit_cross_record_model(observed[:1000], clean[:1000])
+    assert model.step_threshold == benchmark.calibrate_step_threshold(observed, 1000)
+    _, _, raw, _ = benchmark.shared_healed_predict(observed[:1001], clean[:1001], 1000, 42, 3)
+    reference_scaler = benchmark.FeatureScaler().fit(raw[:1000])
+    np.testing.assert_allclose(model.scaler.mean, reference_scaler.mean, atol=1e-12)
+    np.testing.assert_allclose(model.scaler.std, reference_scaler.std, atol=1e-12)
+    frozen = [model.scaler.mean.copy(), model.scaler.std.copy(),
+              model.readout.w.copy(), model.forecast.w.copy()]
+    biases = (model.readout.bias, model.forecast.bias, model.step_threshold)
+
+    def no_fit(*args, **kwargs):
+        raise AssertionError("target inference must not fit readouts or scaler")
+
+    monkeypatch.setattr(benchmark.FeatureScaler, "fit", no_fit)
+    monkeypatch.setattr(benchmark.RidgeReadout, "fit", no_fit)
+    monkeypatch.setattr(benchmark, "calibrate_step_threshold", no_fit)
+    target = observed[5000:5700].copy()
+    prediction, trace = benchmark.cross_record_predict(model, target)
+    target[500:] += 10
+    changed, _ = benchmark.cross_record_predict(model, target)
+    np.testing.assert_array_equal(prediction[:500], changed[:500])
+    assert len(trace.flatline_history) == len(target)
+    for before, after in zip(frozen, (model.scaler.mean, model.scaler.std,
+                                      model.readout.w, model.forecast.w)):
+        np.testing.assert_array_equal(before, after)
+    assert biases == (model.readout.bias, model.forecast.bias, model.step_threshold)
+
+
+def test_cross_record_fallback_uses_only_source_heldout_and_is_labeled():
+    source, beats, _ = benchmark.load_record(offline=True)
+    targets = benchmark.cross_record_targets(source, beats, offline=True)
+    altered = source.copy()
+    altered[:5000] += 100
+    other = benchmark.cross_record_targets(altered, beats, offline=True)
+    assert len(targets) == 3
+    for (name, signal, target_beats), (_, changed, _) in zip(targets, other):
+        assert "synthetic" in name and "record 100" in name
+        assert len(signal) == 10000 and np.all(np.diff(target_beats) >= 0)
+        np.testing.assert_array_equal(signal, changed)
+
+
+def test_cross_record_loads_independent_records(monkeypatch):
+    source, beats, _ = benchmark.load_record(offline=True)
+    seen = []
+
+    def rdrecord(name, **kwargs):
+        seen.append(name)
+        return SimpleNamespace(fs=360, units=["mV"], sig_name=["MLII"],
+                               p_signal=np.full((10000, 1), int(name)))
+
+    monkeypatch.setitem(sys.modules, "wfdb", SimpleNamespace(
+        rdrecord=rdrecord,
+        rdann=lambda name, extension, **kwargs: SimpleNamespace(
+            sample=beats, symbol=["N"] * len(beats))))
+    monkeypatch.setitem(sys.modules, "requests", SimpleNamespace(
+        exceptions=SimpleNamespace(RequestException=OSError)))
+    targets = benchmark.cross_record_targets(source, beats)
+    assert seen == ["101", "103", "105"]
+    assert [name for name, _, _ in targets] == ["record 101", "record 103", "record 105"]
+
+
 def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_path):
     clean, beats, _ = benchmark.load_record(offline=True)
     observed, spikes, dropouts = benchmark.corrupt(clean, beats, 5000)

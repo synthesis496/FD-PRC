@@ -49,22 +49,18 @@ These are single-seed results, not evidence that healing alone caused the differ
 
 ## Blind 25-step sensor blackout
 
-`scripts/fig10_blind_blackout.py` evaluates five seeded, shifted windows of a simulated Mackey–Glass trajectory. Each has sensor noise with standard deviation 0.02 and three seeded-sign amplitude-5 impulses before the outage. The sensor is zeroed for 25 steps; the outage is assumed **known**, and each estimator substitutes its own previous prediction for the missing measurement. Neither model receives ground-truth labels or blackout measurements during rollout. Ridge readouts and feature scalers are fitted once on the same initial 700 noisy observations, before the impulses, and remain frozen.
+`scripts/fig10_blind_blackout.py` evaluates 20 seeded, shifted windows of a simulated Mackey–Glass trajectory. Each has sensor noise with standard deviation 0.02 and three seeded-sign amplitude-5 impulses before the outage. The sensor is zeroed for 25 steps; the outage is assumed **known**, and each estimator substitutes its own previous prediction for the missing measurement. Neither model receives ground-truth labels or blackout measurements during rollout. Ridge readouts and feature scalers are fitted once on the same initial 700 noisy observations, before the impulses, and remain frozen.
 
 NRMSE is the blackout RMSE against the unperturbed signal divided by the training sensor's standard deviation. FD-PRC uses 32 complex components, `multi_timescale=True`, and `limit_cycle_feedback=0.1`; its ablation only disables healing. Adaptive healing observes the pre-blackout history, then is paused during the known outage so it neither changes the free-running states nor learns from self-generated predictions. The ESN column has 32 real components, so equal component counts do not imply equal real degrees of freedom; the added **equal-DOF** column uses a 64-real-state ESN, matching the 32 complex (64 real) FD coordinates. All estimators receive identical observations and use the same readout and feedback protocol.
 
-| Seed | FD-PRC + adaptive healing | FD-PRC without healing | ESN (32 real) | ESN (64 real, equal DOF) |
-|---:|---:|---:|---:|---:|
-| 3 | 1.019 | 1.113 | 0.285 | 1.316 |
-| 11 | 1.607 | 1.798 | 1.514 | 1.557 |
-| 21 | 0.431 | 0.267 | 0.987 | 0.760 |
-| 42 | 0.180 | 1.117 | 1.295 | 1.404 |
-| 99 | 0.402 | 0.543 | 0.933 | 0.436 |
-| Mean ± population SD | **0.728 ± 0.520** | **0.968 ± 0.530** | **1.003 ± 0.417** | **1.095 ± 0.425** |
+| Model | NRMSE mean ± population SD | Healed FD wins / 20 | Paired p-value |
+|---|---:|---:|---:|
+| FD-PRC + adaptive healing | 0.726 ± 0.455 | — | — |
+| FD-PRC without healing | 0.957 ± 0.493 | 15 | 0.003202 |
+| ESN (32 real) | 0.709 ± 0.437 | — | — |
+| ESN (64 real, equal DOF) | 0.686 ± 0.468 | 10 | 0.746273 |
 
-Against the equal-DOF ESN, healed FD-PRC has lower mean NRMSE (0.728 versus 1.095) and wins 4/5 seeds (it loses seed 11: 1.607 versus 1.557). The standard deviations overlap heavily, and the 32-real ESN beats FD-PRC on seed 3, so five seeds do not show a reliable advantage.
-
-The input gate detects all 15 injected impulses across the five trials. The healed mean improves in this small simulation, but not every individual trial improves; this is not evidence of a general or physical-hardware advantage. The bounded map used for feedback is not by itself proof of a limit-cycle attractor.
+The p-values are **two-sided exact paired sign-flip tests** on mean NRMSE differences, enumerating all 2²⁰ sign assignments, without multiple-comparison adjustment. Wins use strictly lower NRMSE; there were no ties. Seeds are 3, 11, 21, 42, 99, 0, 1, 2, 4–10 and 12–16; the first five are the previously reported trials, so this is not a preregistered independent replication. The input gate detects 60/60 injected impulses. Unlike the earlier five-seed result, the 20-seed comparison does **not** show an advantage over the equal-DOF ESN. The small p-value against the unhealed ablation is exploratory: shifted windows overlap, share one simulated dynamical system, and may not be independent or satisfy sign-exchangeability. Neither result establishes general or physical-hardware performance. The bounded feedback map is not by itself proof of a limit-cycle attractor. Run `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python scripts/fig10_blind_blackout.py` to print per-seed scores and regenerate Figure 10.
 
 ## Adaptive shock recovery
 
@@ -106,6 +102,20 @@ With the original gate, 18/67 flagged samples were spikes (precision **0.269**, 
 Run `python -m pip install -e ".[realdata,accelerated]"` and `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 python examples/mitbih_benchmark.py --offline --backend numba`; add `--legacy-gate` for the original gate, or omit `--backend numba` for the NumPy/Python implementation. If WFDB or PhysioNet is unavailable, the script warns and uses the same 10,000 samples and annotations in `examples/mitbih_100_excerpt.npz` (SHA-256 `d07c673f02a2aaca51559463004628d91a8798aaebc99f757aa4a6d744f11f70`). This run used the offline excerpt.
 
 The excerpt contains information from the MIT-BIH Arrhythmia Database, made available under the [Open Data Commons Attribution License 1.0](https://physionet.org/content/mitdb/view-license/1.0.0/). It was extracted from record 100's waveform and annotations, obtained through a [public mirror](https://github.com/Bala93/ECG_ArrhythmiaDetection/tree/master/data/mitdb); the authoritative source is PhysioNet. Cite Moody GB and Mark RG, “The impact of the MIT-BIH Arrhythmia Database,” *IEEE Engineering in Medicine and Biology* 20(3), 45–50 (2001), [doi:10.13026/C2F305](https://doi.org/10.13026/C2F305), and Goldberger et al., “PhysioBank, PhysioToolkit, and PhysioNet,” *Circulation* 101, e215–e220 (2000), [doi:10.1161/01.CIR.101.23.e215](https://doi.org/10.1161/01.CIR.101.23.e215).
+
+### Frozen-source cross-record protocol and offline controls
+
+`python examples/mitbih_benchmark.py --cross-record` fits the feature scaler, one-step and same-step ridge readouts, and step-change threshold using **only the first 5,000 observed/reference pairs of record 100**. With WFDB and network access, it loads the first 10,000 MLII samples of records 101, 103 and 105 as independent targets. Each starts a fresh reservoir and adaptive healer; frozen parameters are never fitted to target data, although reservoir normalization and healer statistics adapt causally to target observations. It uses no template bank or target labels in inference. The first 1,000 target samples warm the state; the remaining 9,000 are scored against the original recording after seeded synthetic faults are added. Beat annotations determine fault placement and are not input features. Spike precision below counts flatline alarms as non-spike flags. The protocol is a zero-retraining **state-adaptive** transfer, not a fully fixed-state or template-hybrid evaluation.
+
+PhysioNet DNS and WFDB were unavailable in this run; **no independent-record or cross-subject result was obtained**. `--offline --cross-record` instead uses three deterministic amplitude/offset/time-shifted controls derived only from the held-out last 5,000 samples of record 100, repeated twice. These are not new patients or independent physiological recordings:
+
+| Target control | Model RMSE (mV) | Corrupted input RMSE (mV) | Flatline RMSE (mV) | Spike precision / recall |
+|---|---:|---:|---:|---:|
+| Synthetic shift A, gain 0.8, offset +0.10 | 0.06312 | 0.07984 | 0.43278 | 18/58, 18/18 |
+| Synthetic shift B, gain 1.2, offset −0.10 | 0.13379 | 0.08597 | 0.57227 | 18/57, 18/18 |
+| Synthetic shift C, gain 1.0, offset +0.20 | 0.08313 | 0.08178 | 0.52981 | 17/56, 17/18 |
+
+These controls show that the frozen model can perform worse than the corrupted input under a distribution shift; they do not measure cross-patient generalization, arrhythmia safety or confidence intervals. Actual records, multiple patients, varied artifacts and independently selected parameters are needed before making those claims.
 
 ## Quantum circuit noise simulation
 
