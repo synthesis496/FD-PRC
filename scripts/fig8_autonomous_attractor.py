@@ -79,12 +79,13 @@ def main():
     signal = (trajectory[:, 0] - mean) / scale
 
     fd = FDReservoir(n_qudits=16, d=4, gamma=0.35,
-                     spectral_radius=0.95, seed=7)
+                     spectral_radius=0.95, seed=7, multi_timescale=True)
     esn = StandardESN(dim=fd.dim, seed=7)
     fd_prediction = fit_and_rollout(fd, signal, train_length, forecast_steps)
     esn_prediction = fit_and_rollout(esn, signal, train_length, forecast_steps)
     fd_capacity_reservoir = FDReservoir(n_qudits=16, d=4, gamma=0.35,
-                                        spectral_radius=0.95, seed=7)
+                                        spectral_radius=0.95, seed=7,
+                                        multi_timescale=True)
     esn_capacity_reservoir = StandardESN(dim=fd.dim, seed=7)
     fd_capacity = compute_memory_capacity(fd_capacity_reservoir, max_lag=40, n_samples=2600,
                                           washout=100, seed=11)

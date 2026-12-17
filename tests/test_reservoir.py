@@ -74,3 +74,41 @@ def test_healing_output_is_finite_and_normalized():
     healed = healing.apply(reservoir.psi + (0.1 + 0.2j), t_idx=5)
     assert np.isfinite(healed).all()
     assert np.isclose(np.linalg.norm(healed), 1.0, atol=1e-9)
+
+
+def test_multitimescale_rates_are_geometric_and_states_remain_bounded():
+    reservoir = FDReservoir(seed=4, multi_timescale=True)
+    assert np.all(np.diff(reservoir.block_gammas) > 0)
+    np.testing.assert_allclose(
+        reservoir.block_gammas[1:] / reservoir.block_gammas[:-1],
+        reservoir.block_gammas[1] / reservoir.block_gammas[0],
+    )
+    for index, value in enumerate(np.random.default_rng(4).normal(size=500)):
+        assert np.isfinite(reservoir.step(value, index)).all()
+        assert np.linalg.norm(reservoir.psi) == pytest.approx(1.0)
+
+
+def test_multitimescale_is_opt_in_and_zero_gamma_freezes_state():
+    original = FDReservoir(seed=7)
+    explicit = FDReservoir(seed=7, multi_timescale=False)
+    for i, value in enumerate(np.linspace(-1, 1, 20)):
+        np.testing.assert_array_equal(original.step(value, i), explicit.step(value, i))
+    frozen = FDReservoir(seed=7, gamma=0, multi_timescale=True)
+    initial = frozen.psi.copy()
+    for i in range(10):
+        frozen.step(1, i)
+    np.testing.assert_allclose(frozen.psi, initial, atol=1e-11)
+    frozen = FDReservoir(seed=7, spectral_radius=0, multi_timescale=True)
+    initial = frozen.psi.copy()
+    frozen.step(1, 0)
+    np.testing.assert_allclose(frozen.psi, initial, atol=1e-11)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"gamma": -1}, {"gamma": np.nan}, {"multi_timescale": "yes"},
+    {"n_qudits": 0}, {"d": 0},
+    {"gamma": 1e308, "multi_timescale": True},
+])
+def test_invalid_multitimescale_configuration_is_rejected(kwargs):
+    with pytest.raises(ValueError):
+        FDReservoir(**kwargs)

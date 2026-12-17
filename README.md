@@ -45,9 +45,15 @@ Evaluation is strictly causal: `collect(..., train_len=n)` fits feature standard
 
 ![Closed-loop Lorenz-63 forecasting and held-out memory capacities](docs/figures/fig8_autonomous_attractor.svg)
 
-`fig8_autonomous_attractor.py` fits one-step readouts to the Lorenz-63 x-component and then recursively feeds each prediction back as the next input. Its linear and quadratic memory-capacity curves are held-out squared correlations from i.i.d. Gaussian inputs and reservoir observables, with equal reservoir state dimensions for FD-PRC and the Standard ESN.
+`fig8_autonomous_attractor.py` fits one-step readouts to the Lorenz-63 x-component and then recursively feeds each prediction back as the next input. Its linear and quadratic memory-capacity curves are held-out squared correlations from i.i.d. Gaussian inputs and reservoir observables. It uses opt-in multi-timescale FD-PRC and an ESN with equal state component counts (64 complex vs 64 real components). On this seed, FD-PRC's linear/quadratic capacities increase from 0.047/0.067 in legacy mode to 2.623/0.923; the ESN scores 9.724/3.480.
 
 The public `compute_lyapunov_exponent` estimates the largest conditional exponent by perturbing and renormalizing paired trajectories; `verify_echo_state_property` reports convergence of two initial states under a shared input; `compute_memory_capacity` returns held-out per-lag linear/quadratic capacities and totals. `autonomous_predict` returns a future-only rollout without modifying the supplied reservoir. If the readout was fitted on standardized `collect` features, pass the same fitted `FeatureScaler` to `autonomous_predict`.
+
+### Figure 9: Simulated sensor blackout and glitches
+
+![Simulated sensor blackout and impulse glitches](docs/figures/fig9_sensor_blackout.svg)
+
+On one noisy Mackey-Glass stream, both models use the same corrupted inputs and online Hebbian updates; the FD model additionally uses healing and multi-timescale dynamics. **Clean targets are revealed after each prediction**, including during the 20-step blackout, so this is a supervised simulation, not unsupervised sensor recovery. Post-blackout NRMSE is 0.213 for FD-PRC and 0.217 for the ESN; recovery takes 10 and 20 steps respectively under the model-specific baseline threshold defined in [`RESULTS.md`](RESULTS.md). A single seed and two simultaneous model differences cannot establish a healing advantage.
 
 <details><summary>Click to view baseline validation experiments (Figures 1–6)</summary>
 
@@ -141,9 +147,10 @@ Generate the autonomous forecasting and capacity comparison:
 
 ```bash
 python scripts/fig8_autonomous_attractor.py
+python scripts/fig9_sensor_blackout.py
 ```
 
-Alternatively, run all six baseline scripts together:
+Alternatively, run all `fig*.py` scripts together:
 
 ```bash
 python scripts/run_all.py
@@ -157,7 +164,7 @@ python scripts/verify_physics.py
 python -m pytest -q
 ```
 
-The CI workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) uses Python 3.11, runs the tests on pushes and pull requests, and runs the benchmark on `main`, updating `RESULTS.md` and the Figure 7 SVG. Numerical results can vary with dependency versions and numerical libraries.
+The CI workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) uses Python 3.11 and runs the tests and benchmark on pushes and pull requests. Tracked results and figures are regenerated explicitly, not committed by CI. Numerical results can vary with dependency versions and numerical libraries.
 
 ## Architecture
 
@@ -165,6 +172,8 @@ The CI workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) uses 
 2. **Dissipative reservoir dynamics:** the default reservoir has eight four-level blocks, a complex state, seeded input weights, and normalized updates. `gamma` and `spectral_radius` affect the update's leak factor. Optional `HealingLayer` contracts toward its initial reference and applies jump operations at Fibonacci-numbered steps.
 3. **Mirror and dimensional folding:** the reservoir transforms its state with mirror cancellation and within-block folding before returning amplitude, phase, and power observables. `collect` further compresses symmetric observable pairs.
 4. **Bounded map:** the reservoir's limit-cycle map uses `tanh` magnitudes and a time-dependent phase; the state is normalized after each step.
+
+The opt-in `FDReservoir(multi_timescale=True)` instead uses a bounded input-driven fixed-point update with block rates `gamma * geomspace(1.5, 80, n_qudits)` and a quadratic input channel. Its default `gamma=0.35` and `spectral_radius=0.95` were evaluated with the capacity and conditional Lyapunov protocols above. The original phase-driven dynamics remain the default (`multi_timescale=False`) for reproducibility; the `ReservoirConfig` flag also supports opting in. Normalization bounds the complex state, while negative conditional exponents on the tested streams are empirical observations rather than a global stability proof.
 
 For the default reservoir, `collect` returns 46 features per input: 32 folded observables, 10 input delays (including the current input), and four bilinear delay products. It standardizes each column (train-only statistics when `train_len` or `scaler` is given) and applies `tanh`. For smaller reservoirs the folded portion can have fewer than 32 columns. `FDReservoir.step` instead returns `3 * n_qudits * d` raw observables; these are not interchangeable with collected features.
 

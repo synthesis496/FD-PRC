@@ -14,6 +14,7 @@ class ReservoirConfig:
     beta: float = 0.4
     mu: float = 0.0
     seed: int = 42
+    multi_timescale: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,7 @@ def build_reservoir(cfg: ExperimentConfig = DEFAULT) -> FDReservoir:
         beta=r.beta,
         mu=r.mu,
         seed=r.seed,
+        multi_timescale=r.multi_timescale,
     )
 
 

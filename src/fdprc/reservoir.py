@@ -42,11 +42,27 @@ class FDReservoir:
     ``spectral_radius`` controls retained state amplitude, while the Fibonacci
     delay bank supplies compact multi-timescale input memory. The physical
     state is normalized after every update and observable values are bounded.
+
+    With ``multi_timescale=True``, blocks relax at geometrically spaced rates
+    ``gamma * geomspace(1.5, 80, n_qudits)`` toward an input-driven reference.
+    The bounded linear and quadratic drives share the causal Fibonacci-tap
+    conditioner. ``spectral_radius`` scales the block update rates in [0, 1].
+    The default False preserves the original phase-driven dynamics.
     """
 
     def __init__(self, n_qudits=8, d=4, gamma=0.35, a=-0.05, beta=PHI,
                  mu=0.0, seed=42, input_scale=0.25, spectral_radius=0.95,
-                 delay_taps=(1, 2, 3, 5, 8, 13)):
+                 delay_taps=(1, 2, 3, 5, 8, 13), multi_timescale=False):
+        if not isinstance(n_qudits, (int, np.integer)) or n_qudits < 1:
+            raise ValueError("n_qudits must be a positive integer")
+        if not isinstance(d, (int, np.integer)) or d < 1:
+            raise ValueError("d must be a positive integer")
+        if not np.isfinite(gamma) or gamma < 0:
+            raise ValueError("gamma must be finite and non-negative")
+        if not isinstance(multi_timescale, (bool, np.bool_)):
+            raise ValueError("multi_timescale must be a boolean")
+        if multi_timescale and gamma > np.finfo(float).max / 80.0:
+            raise ValueError("gamma is too large for multi-timescale rates")
         if not np.isfinite(input_scale) or input_scale < 0:
             raise ValueError("input_scale must be finite and non-negative")
         if not np.isfinite(spectral_radius) or not 0 <= spectral_radius <= 1:
@@ -64,6 +80,11 @@ class FDReservoir:
         self.mu = mu
         self.input_scale = float(input_scale)
         self.spectral_radius = float(spectral_radius)
+        self.multi_timescale = bool(multi_timescale)
+        self.block_gammas = (
+            self.gamma * np.geomspace(1.5, 80.0, self.n)
+            if self.multi_timescale else np.full(self.n, self.gamma)
+        )
         self.delay_taps = taps
         self._input_count = 0
         self._input_mean = 0.0
@@ -75,6 +96,10 @@ class FDReservoir:
 
         psi = rng.standard_normal(self.dim) + 1j * rng.standard_normal(self.dim)
         self.psi = psi / (np.linalg.norm(psi) + 1e-12)
+        self._reference = self.psi.copy()
+        self._quadratic_input_weights = (
+            rng.standard_normal(self.dim) + 1j * rng.standard_normal(self.dim)
+        ) * 0.5
 
     def _condition_input(self, u):
         """Causally standardize an input and combine Fibonacci delay taps."""
@@ -145,18 +170,26 @@ class FDReservoir:
                                np.clip(power, 0.0, 1.0)))
 
     def step(self, u, t_idx, dt=0.1, heal=IDENTITY_HEAL):
+        if not np.isfinite(dt) or dt < 0:
+            raise ValueError("dt must be finite and non-negative")
         t_sim = self._fib_time(t_idx)
         conditioned_u = self._condition_input(u) * self.input_scale
-        drive = conditioned_u * self.w_in * np.exp(1j * 2.0 * np.pi * t_sim)
-
-        m_op = self._mirror_op(self.psi)
-        d_psi = -1j * dt * (t_sim * m_op * self.psi) + drive
-
-        psi_bound = self._limit_cycle_map(self.psi + d_psi, t_sim)
-        psi_cand = self.mu - psi_bound
-
-        leak = np.exp(-self.gamma * dt) * self.spectral_radius
-        self.psi = (1.0 - leak) * self.psi + leak * psi_cand
+        if self.multi_timescale:
+            drive = np.tanh(conditioned_u)
+            target = self._reference + (
+                self.w_in * drive + 2.0 * self._quadratic_input_weights * drive**2
+            ) / np.sqrt(self.dim)
+            rate = self.spectral_radius * -np.expm1(-self.block_gammas * dt)
+            rate = np.repeat(rate, self.d)
+            self.psi = (1.0 - rate) * self.psi + rate * target
+        else:
+            drive = conditioned_u * self.w_in * np.exp(1j * 2.0 * np.pi * t_sim)
+            m_op = self._mirror_op(self.psi)
+            d_psi = -1j * dt * (t_sim * m_op * self.psi) + drive
+            psi_bound = self._limit_cycle_map(self.psi + d_psi, t_sim)
+            psi_cand = self.mu - psi_bound
+            leak = np.exp(-self.gamma * dt) * self.spectral_radius
+            self.psi = (1.0 - leak) * self.psi + leak * psi_cand
         norm = np.linalg.norm(self.psi)
         self.psi = self.psi / norm if norm > 1e-12 else np.ones_like(self.psi) / np.sqrt(self.dim)
         self.psi = heal.apply(self.psi, t_idx)

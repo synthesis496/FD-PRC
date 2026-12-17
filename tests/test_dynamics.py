@@ -120,6 +120,22 @@ def test_memory_capacity_recovers_known_linear_and_quadratic_delay():
     assert result["nonlinear"][0] > 0.99
 
 
+def test_multitimescale_improves_heldout_memory_and_remains_stable():
+    legacy = FDReservoir(n_qudits=16, seed=7)
+    multiscale = FDReservoir(n_qudits=16, seed=7, multi_timescale=True)
+    kwargs = dict(max_lag=40, n_samples=2600, seed=11)
+    old = compute_memory_capacity(legacy, **kwargs)
+    new = compute_memory_capacity(multiscale, **kwargs)
+    assert new["linear_total"] > old["linear_total"] + 1.0
+    assert new["nonlinear_total"] > old["nonlinear_total"] + 0.3
+    signal = np.random.default_rng(11).standard_normal(1200)
+    lyapunov = compute_lyapunov_exponent(multiscale, signal, transient=200,
+                                          return_details=True)
+    assert lyapunov["exponent"] < 0
+    assert lyapunov["max_state_norm"] == pytest.approx(1.0)
+    assert verify_echo_state_property(multiscale, signal)["converged"]
+
+
 @pytest.mark.parametrize("kwargs", [
     {"max_lag": 0}, {"max_lag": 40, "n_samples": 50},
     {"train_fraction": 0.99}, {"alpha": -1},
