@@ -30,13 +30,20 @@ X_h = collect(fd_h, perturbed_u, heal=heal, train_len=n_tr - 1)
 w_h = ridge_fit(X_h[:n_tr - 1], u[1:n_tr])
 err_h = np.abs(ridge_predict(X_h[n_tr:-1], w_h) - u[n_tr + 1:])
 
+shock_index = perturb_at - n_tr
+recovery_steps = 20
+mae_no = float(np.mean(err_no[shock_index:shock_index + recovery_steps]))
+mae_h = float(np.mean(err_h[shock_index:shock_index + recovery_steps]))
+print(f"First {recovery_steps} predictions from shock: "
+      f"MAE without healing={mae_no:.4f}, adaptive healing={mae_h:.4f}")
+
 fig, ax = plt.subplots(figsize=(8, 4))
 ax.plot(err_no, label="FD-PRC (no heal)", lw=1.3)
 ax.plot(err_h, label="FD-PRC + adaptive healing", lw=1.3)
-ax.axvline(perturb_at - n_tr, color="red", ls="--", alpha=0.5, label="perturbation")
+ax.axvline(shock_index, color="red", ls="--", alpha=0.5, label="perturbation")
 ax.set_xlabel("steps after train/test split")
 ax.set_ylabel("absolute error")
-ax.set_title("Recovery after perturbation")
+ax.set_title(f"Recovery after perturbation (20-step MAE: {mae_no:.3f} vs {mae_h:.3f})")
 ax.legend()
 ax.grid(alpha=0.3)
 fig.tight_layout()

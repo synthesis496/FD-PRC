@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from fdprc import FDReservoir, HealingLayer, autonomous_predict
+from fdprc.data import collect
 
 
 def _oscillating_state(index):
@@ -111,6 +112,56 @@ def test_input_gate_warmup_and_normalized_state_contraction():
     assert np.linalg.norm(corrected) == pytest.approx(1.0)
     assert np.linalg.norm(corrected - reference) < np.linalg.norm(candidate - reference)
     np.testing.assert_array_equal(healing.apply_with_input(state, 11, 0.1), state)
+
+
+def test_collect_sanitizes_consecutive_input_outliers_in_all_delay_lines():
+    signal = np.full(30, 0.1)
+    signal[12:14] = [15.1, -14.9]
+    reservoir = FDReservoir(seed=4)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=10)
+    raw = collect(reservoir, signal, heal=healing, standardize=False)
+    control = FDReservoir(seed=4)
+    collect(control, np.full(30, 0.1), standardize=False)
+
+    assert healing.input_anomaly_count == 2
+    np.testing.assert_allclose(raw[:, -14], 0.1)
+    for delay in range(10):
+        np.testing.assert_allclose(raw[delay:, -14 + delay], 0.1)
+    np.testing.assert_allclose(raw[9:, -4:], 0.01)
+    np.testing.assert_allclose(reservoir._input_history, control._input_history)
+    assert reservoir._input_mean == pytest.approx(control._input_mean)
+    assert reservoir._input_m2 == pytest.approx(control._input_m2)
+    unhealed = collect(FDReservoir(seed=4), signal, standardize=False)
+    np.testing.assert_array_equal(unhealed[12:14, -14], signal[12:14])
+    assert unhealed[13, -13] == signal[12]
+
+
+def test_collect_warmup_and_future_independence():
+    signal = np.full(45, 0.1)
+    signal[3] = 15.0
+    signal[30] = -15.0
+    reservoir = FDReservoir(seed=4)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=10)
+    raw = collect(reservoir, signal, heal=healing, train_len=25)
+    assert raw[3, -14] > 0.99
+
+    changed = signal.copy()
+    changed[35:] += 100.0
+    other = FDReservoir(seed=4)
+    changed_raw = collect(other, changed,
+                          heal=HealingLayer(other.psi, adaptive=True, warmup=10),
+                          train_len=25)
+    np.testing.assert_array_equal(raw[:35], changed_raw[:35])
+
+
+def test_autonomous_seed_uses_sanitized_delay_features():
+    signal = np.full(16, 0.1)
+    signal[-1] = 15.0
+    reservoir = FDReservoir(seed=4)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=10)
+    result = autonomous_predict(reservoir, _CurrentInputReadout(), signal, 1,
+                                heal=healing)
+    np.testing.assert_allclose(result, [0.05])
 
 
 @pytest.mark.parametrize("kwargs", [

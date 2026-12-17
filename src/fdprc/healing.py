@@ -8,7 +8,9 @@ class HealingLayer:
     Adaptive mode accepts a warmup of states, then tracks inliers with a
     Fibonacci-weighted exponential state and input statistics. State or input
     excursions beyond their thresholds trigger contraction toward the learned
-    state reference and are excluded from the respective statistics.
+    state reference and are excluded from the respective statistics. Detected
+    input outliers are replaced by the last accepted input for delay features
+    and the reservoir's input conditioner.
     """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
@@ -40,6 +42,8 @@ class HealingLayer:
         self._input_observations = 0
         self.last_input_anomaly = False
         self.input_anomaly_count = 0
+        self.last_input_value = None
+        self._pending_input = None
 
     def _weight(self, count, t_idx):
         return (1.0 / count if count <= self.warmup
@@ -90,6 +94,20 @@ class HealingLayer:
         self.psi_ref += weight * (psi - self.psi_ref)
         return psi
 
+    def prepare_input(self, value, t_idx):
+        """Screen one input before it enters any delay line."""
+        value = float(value)
+        if not np.isfinite(value):
+            raise ValueError("input must be finite")
+        if not self.adaptive:
+            self.last_input_value = value
+            return value
+        excess = self._input_excess(value, t_idx)
+        if not self.last_input_anomaly:
+            self.last_input_value = value
+        self._pending_input = (t_idx, value, excess)
+        return self.last_input_value
+
     def apply_with_input(self, psi, t_idx, value):
         """Apply healing while screening the current raw sensor input."""
         if not self.adaptive:
@@ -97,7 +115,11 @@ class HealingLayer:
         psi = np.asarray(psi, dtype=complex)
         if psi.shape != self.reference.shape or not np.isfinite(psi).all() or np.linalg.norm(psi) < 1e-12:
             raise ValueError("psi must be finite, nonzero, and match the reference shape")
-        return self._apply_adaptive(psi, t_idx, self._input_excess(value, t_idx))
+        if self._pending_input is None or self._pending_input[:2] != (t_idx, value):
+            self.prepare_input(value, t_idx)
+        excess = self._pending_input[2]
+        self._pending_input = None
+        return self._apply_adaptive(psi, t_idx, excess)
 
     def _fib_time(self, t_idx):
         n = float(t_idx)

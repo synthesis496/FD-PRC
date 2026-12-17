@@ -143,7 +143,8 @@ def autonomous_predict(reservoir, readout, seed_signal, steps, heal=None,
 
     def make_feature(value, index, active_heal):
         observations = instance.step(float(value), index, heal=active_heal)
-        history.append(float(value))
+        accepted = getattr(instance, "last_input_value", None)
+        history.append(float(value) if accepted is None else accepted)
         folded = _apply_ufold_mirror_compression(
             np.asarray(observations, dtype=float).reshape(1, -1), target_dim=32
         )[0]
