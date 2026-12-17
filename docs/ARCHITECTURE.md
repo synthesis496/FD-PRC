@@ -52,6 +52,13 @@ These are separate readout features, not additional dynamical states. The
 legacy modes and their observables remain unchanged unless this option is set.
 `collect` still compresses direct observables to its usual 32 reservoir features.
 
+`mirror_folding=True` evolves a driven primary candidate and an undriven
+mirror-frame candidate, projects opposite-index pairs, then reconstructs the
+mirror after normalization and healing. `smooth_envelope=True` replaces the
+clock with Gaussian Fibonacci pulses and modulates the multi-timescale input
+drive. Both are experimental and unavailable in the C exporter. Their exact
+equations and limitations are in [THEORY.md](THEORY.md).
+
 ## Healing and features
 
 The legacy `HealingLayer` contracts toward its initial state, with

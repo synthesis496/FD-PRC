@@ -44,8 +44,10 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     """
     if (type(reservoir) is not FDReservoir or reservoir.dim != 32
             or not reservoir.multi_timescale or not reservoir.complex_modes
-            or reservoir.limit_cycle_feedback != 0):
-        raise ValueError("requires a 32-component complex multi-timescale FDReservoir without feedback")
+            or reservoir.limit_cycle_feedback != 0
+            or reservoir.mirror_folding or reservoir.smooth_envelope):
+        raise ValueError("requires a 32-component complex multi-timescale FDReservoir "
+                         "without feedback, mirror_folding or smooth_envelope")
     if reservoir._input_count or not np.array_equal(reservoir.psi, reservoir._reference):
         raise ValueError("reservoir must be fresh; replay inputs to initialize streaming state")
     if (type(healing) is not HealingLayer or not healing.adaptive

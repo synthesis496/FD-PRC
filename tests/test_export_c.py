@@ -127,6 +127,10 @@ def test_step_guard_matches_python_stream_and_reset(tmp_path, use_forecast,
 
 def test_export_rejects_unsupported_and_advanced_state(tmp_path):
     reservoir, healing, scaler, readout = pipeline()
+    for option in ("mirror_folding", "smooth_envelope"):
+        unsupported = FDReservoir(multi_timescale=True, complex_modes=True, **{option: True})
+        with pytest.raises(ValueError, match=option):
+            export_to_c(unsupported, healing, scaler, readout, tmp_path)
     for invalid in (-0.5, np.nan, np.inf):
         healing.input_step_threshold = invalid
         with pytest.raises(ValueError, match="input_step_threshold"):

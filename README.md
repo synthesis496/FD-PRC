@@ -10,6 +10,8 @@
 
 FD-PRC is a reservoir-computing framework combining Fibonacci-inspired timing, dissipative dynamics, mirror folding and optional anomaly-gated healing. Its original models are numerical simulations; an optional Qiskit example can also submit measured circuits to IBM Quantum hardware.
 
+**[Theoretical blueprint and implementation limits](docs/THEORY.md)** explains the Fibonacci clock, mirror involution, lattice analogy, limit-cycle map and proposed qudit pump.
+
 ![Animated comparison of shock recovery with and without healing](docs/figures/healing_demo.gif)
 
 The animation is one seeded Mackey–Glass example. Both models receive the same shock and supervised online Hebbian updates; each target is revealed **after** prediction. It does not establish a general healing advantage.
@@ -18,6 +20,7 @@ The animation is one seeded Mackey–Glass example. Both models receive the same
 
 * **Blind blackout:** Over 20 seeded 25-step known outages, mean NRMSE ± population SD is **0.726 ± 0.455** with healing, **0.957 ± 0.493** without healing, and **0.686 ± 0.468** for an equal-DOF 64-real-state ESN. Healed FD wins 10/20 against that ESN; this simulation does not establish an advantage. The input gate detects 60/60 injected impulses. No targets or measurements are supplied during the outage; feedback is autonomous and healing is paused.
 * **Shock recovery:** In Figure 3, the input gate detects a +15 impulse; first-20-step MAE is 0.0995 with adaptive healing versus 0.1234 without it. This is one simulated sequence.
+* **Experimental mirror and envelope:** Across five simulated seeds, mirror folding alone did not improve corrupted-input NRMSE on either tested task. The Gaussian envelope helped Mackey–Glass but worsened NARMA-10; [details and limitations](RESULTS.md#mirror-and-gaussian-envelope-shock-experiment).
 * **Memory:** On the Figure 8 seed, the opt-in complex-mode FD linear/quadratic capacities are 32.133/11.237, versus 2.623/0.923 for the previous multi-timescale mode and 9.724/3.480 for the ESN. FD has 64 complex components (128 real coordinates), versus 64 real ESN states; these are not equal real degrees of freedom. At equal DOF (32 complex = 64 real versus 64 real ESN states) the capacities are 18.494/5.226 versus 9.724/3.480; see [RESULTS.md](RESULTS.md).
 * **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.0926 for the FD prediction versus 0.1275 for the corrupted input. The innovation gate detects all four injected motion spikes with no additional normal-waveform triggers in this seed. The readout is trained on paired clean/noisy samples and then frozen; this is not a validated artifact detector.
 * **MIT-BIH ECG:** On one real record with simulated faults, FD + healing + a training-derived template prior achieves **0.0511 mV** held-out RMSE and **0.1757 mV** flatline RMSE, versus **0.0667/0.4638 mV** for the standard ESN. A training-calibrated step-change guard reduces false spike alarms in this example. With both compiled, warm runtimes are **20.1 ms** versus **8.8 ms** for the ESN; compilation costs are additional. This hybrid uses supervised training templates unavailable to the ESN and is not clinically validated. See the [protocol and limitations](RESULTS.md#mit-bih-real-ecg-with-injected-faults).
@@ -56,6 +59,8 @@ print(rmse(signal[split + 1:], predictions))
 ```
 
 Feature row `t` predicts signal `t+1`. Pass `train_len` or a previously fitted `FeatureScaler` for train-only standardization; omitting both retains legacy whole-stream scaling and leaks test statistics. After warmup, adaptive healing blends detected anomalies toward a supplied one-step prediction (or its local extrapolation) before updating the conditioner and delay features. `HealingLayer(..., adaptive=True, flatline_window=3)` optionally detects three consecutive nearly equal inputs; it is disabled by default.
+
+`FDReservoir(mirror_folding=True, smooth_envelope=True)` enables experimental paired-strand projection and a Gaussian Fibonacci clock. Cancellation is exact only for equally paired state perturbations at the projection, not arbitrary input shocks or drift. These options are not supported by the C exporter.
 
 ## Installation Extras
 
@@ -145,6 +150,7 @@ On one host, the ECG export used **1,360 bytes of state**. Adding the step guard
 |   `-- streamlit_app.py     Interactive demo
 |-- docs/
 |   |-- ARCHITECTURE.md      Mathematical formulation and API notes
+|   |-- THEORY.md            Theoretical blueprint and implementation limits
 |   |-- index.html           Project page
 |   `-- figures/
 |       |-- fig1_accuracy.svg ... fig9_sensor_blackout.svg

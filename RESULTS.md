@@ -14,6 +14,45 @@ NRMSE (RMSE / test-target standard deviation; lower is better)
 +------------------------+------------------+----------------+-------------------+---------------+----------------+
 ```
 
+## Mirror and Gaussian-envelope shock experiment
+
+`python scripts/benchmark_mirror_shock.py` compares four opt-in settings on
+five seeds (0–4) for simulated Mackey–Glass and the repository's NARMA-10
+output series. Each series has 600 samples and noise SD 0.03. It is normalized
+using its first 100 samples. A 32-complex-component multi-timescale reservoir
+with complex modes, no healing, a training-only feature scaler, and a ridge
+readout (`alpha=10`) are fitted on clean feature rows 0–448 and clean
+next-sample targets 1–449. The held-out inputs receive impulses of +1, −1,
++1 in original signal units at indices 470, 510 and 550, plus a +0.3 offset
+from index 530 onward. Predictions are scored against the **clean**
+next-sample targets. Clean and corrupted trajectories use the same fitted
+readout and identical initial state. NRMSE divides by the clean held-out
+target SD; values are mean ± population SD across seeds.
+
+| Task | Mode | Clean NRMSE | Corrupted NRMSE | Mean paired increase |
+|---|---|---:|---:|---:|
+| Mackey–Glass | Baseline | 0.2123 ± 0.0098 | 0.7236 ± 0.0342 | 0.5113 |
+| Mackey–Glass | Mirror | 0.2096 ± 0.0140 | 0.7254 ± 0.0426 | 0.5158 |
+| Mackey–Glass | Envelope | 0.2169 ± 0.0115 | 0.6952 ± 0.0215 | 0.4783 |
+| Mackey–Glass | Mirror + envelope | 0.2171 ± 0.0116 | 0.6926 ± 0.0205 | 0.4756 |
+| NARMA-10 | Baseline | 0.8352 ± 0.0396 | 1.3654 ± 0.3151 | 0.5302 |
+| NARMA-10 | Mirror | 0.8326 ± 0.0389 | 1.3916 ± 0.3080 | 0.5591 |
+| NARMA-10 | Envelope | 0.8354 ± 0.0416 | 1.4421 ± 0.3381 | 0.6067 |
+| NARMA-10 | Mirror + envelope | 0.8329 ± 0.0408 | 1.4733 ± 0.3092 | 0.6403 |
+
+Mirror alone is slightly worse on both corrupted scores; the envelope and
+combined mode improve Mackey–Glass here but worsen NARMA-10. Five seeds and
+one combined fault pattern do not support general robustness claims or
+separate the effects of impulses and offset. Mackey–Glass seeds vary its
+additive noise and reservoir initialization, not the underlying trajectory;
+NARMA seeds also change its generated input. Input faults
+affect the driven strand and the explicit input-delay features, so the exact
+paired-state cancellation tested at the projection does not guarantee their
+removal. This differs from the original table's regime-shift protocol, split,
+healer and readouts; the scores are not directly comparable. NARMA is used
+here as an output-series prediction task, not standard NARMA input-to-output
+benchmarking.
+
 ## Multi-timescale memory and stability
 
 The opt-in `multi_timescale=True` uses `gamma=0.35`, `spectral_radius=0.95` and 16 four-level blocks (64 complex state components). The additional `complex_modes=True` selects damped phase-diverse dynamics and exposes scaled real and imaginary quadratures plus power. Capacity uses 2,600 Gaussian inputs, 100 washout steps, lags 1–40 and held-out squared correlations; no explicit `collect` delay features are used. The reservoir's existing Fibonacci-tap input conditioner is used in each FD mode. The conditional Lyapunov estimate uses 1,200 Gaussian inputs with a 200-step transient. Values are per step, not a proof of global stability. Run `python scripts/fig8_autonomous_attractor.py` to reproduce this table.

@@ -17,6 +17,8 @@ class ReservoirConfig:
     multi_timescale: bool = False
     limit_cycle_feedback: float = 0.0
     complex_modes: bool = False
+    mirror_folding: bool = False
+    smooth_envelope: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ def build_reservoir(cfg: ExperimentConfig = DEFAULT) -> FDReservoir:
         multi_timescale=r.multi_timescale,
         limit_cycle_feedback=r.limit_cycle_feedback,
         complex_modes=r.complex_modes,
+        mirror_folding=r.mirror_folding,
+        smooth_envelope=r.smooth_envelope,
     )
 
 

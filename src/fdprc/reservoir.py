@@ -14,6 +14,7 @@ def _build_fibonacci_cache():
 
 
 FIB_CACHE = _build_fibonacci_cache()
+_FIB_CENTERS = np.unique(FIB_CACHE).astype(float)
 
 
 def _compute_fib_time(t_idx):
@@ -66,12 +67,15 @@ class FDReservoir:
     the multi-timescale target; zero preserves the original target.
     ``complex_modes=True`` opts into phase-diverse damped memory modes and
     exposes the real and imaginary state quadratures and their power.
+    ``mirror_folding`` couples a driven strand to an undriven mirror strand.
+    ``smooth_envelope`` replaces the timing signal with Gaussian Fibonacci pulses.
     """
 
     def __init__(self, n_qudits=8, d=4, gamma=0.35, a=-0.05, beta=PHI,
                  mu=0.0, seed=42, input_scale=0.25, spectral_radius=0.95,
                  delay_taps=(1, 2, 3, 5, 8, 13), multi_timescale=False,
-                 limit_cycle_feedback=0.0, complex_modes=False):
+                 limit_cycle_feedback=0.0, complex_modes=False,
+                 mirror_folding=False, smooth_envelope=False):
         if not isinstance(n_qudits, (int, np.integer)) or n_qudits < 1:
             raise ValueError("n_qudits must be a positive integer")
         if not isinstance(d, (int, np.integer)) or d < 1:
@@ -82,6 +86,10 @@ class FDReservoir:
             raise ValueError("multi_timescale must be a boolean")
         if not isinstance(complex_modes, (bool, np.bool_)):
             raise ValueError("complex_modes must be a boolean")
+        if not isinstance(mirror_folding, (bool, np.bool_)):
+            raise ValueError("mirror_folding must be a boolean")
+        if not isinstance(smooth_envelope, (bool, np.bool_)):
+            raise ValueError("smooth_envelope must be a boolean")
         if complex_modes and not multi_timescale:
             raise ValueError("complex_modes requires multi_timescale=True")
         if multi_timescale and gamma > np.finfo(float).max / 80.0:
@@ -109,6 +117,8 @@ class FDReservoir:
         self.spectral_radius = float(spectral_radius)
         self.multi_timescale = bool(multi_timescale)
         self.complex_modes = bool(complex_modes)
+        self.mirror_folding = bool(mirror_folding)
+        self.smooth_envelope = bool(smooth_envelope)
         self.limit_cycle_feedback = float(limit_cycle_feedback)
         rate_bounds = (0.85, 2.0) if self.complex_modes else (1.5, 80.0)
         self.block_gammas = (
@@ -136,6 +146,7 @@ class FDReservoir:
         psi = rng.standard_normal(self.dim) + 1j * rng.standard_normal(self.dim)
         self.psi = psi / (np.linalg.norm(psi) + 1e-12)
         self._reference = self.psi.copy()
+        self.mirror_psi = self._mirror_op(self.psi) if self.mirror_folding else None
         self._quadratic_input_weights = (
             rng.standard_normal(self.dim) + 1j * rng.standard_normal(self.dim)
         ) * 0.5
@@ -163,6 +174,10 @@ class FDReservoir:
 
     def _fib_time(self, t_idx):
         """Quasi-periodic Fibonacci-word timing with golden-ratio folding."""
+        if self.smooth_envelope:
+            distances = float(t_idx) - _FIB_CENTERS
+            nearby = distances[np.abs(distances) < 27.0]
+            return float(np.exp(-(nearby * nearby)).sum())
         if isinstance(t_idx, (int, np.integer)) and 0 <= t_idx < _FIB_TABLE_SIZE:
             return _FIB_TIMES[t_idx]
         return _compute_fib_time(t_idx)
@@ -186,6 +201,10 @@ class FDReservoir:
     def _structural_cancel(self, s):
         """Apply (I + M) cancellation and remove the symmetric component."""
         return s + self._mirror_op(s)
+
+    def _couple_strands(self, primary, mirror):
+        """Project opposite-index pairs onto the affine antisymmetric strand."""
+        return 0.5 * (primary + self._mirror_op(mirror))
 
     def _limit_cycle_map(self, z, t_self_similar):
         mag = np.tanh(np.abs(z))
@@ -225,6 +244,38 @@ class FDReservoir:
                                np.clip(phase / np.pi, -1.0, 1.0),
                                np.clip(power, 0.0, 1.0)))
 
+    def _advance_state(self, state, conditioned_u, t_idx, t_sim, dt):
+        if self.multi_timescale:
+            drive = np.tanh(conditioned_u)
+            if self.smooth_envelope:
+                drive *= 0.5 + 0.5 * -np.expm1(-t_sim)
+            target = self._reference + (
+                self.w_in * drive + 2.0 * self._quadratic_input_weights * drive**2
+            ) / np.sqrt(self.dim)
+            if self.limit_cycle_feedback:
+                target = target + self.limit_cycle_feedback * self._limit_cycle_map(
+                    state, t_sim
+                )
+            rate, pole, input_gain = self._multiscale_kinetics(dt)
+            if self.complex_modes:
+                return (self._reference + pole * (state - self._reference)
+                        + input_gain * (target - self._reference))
+            else:
+                return (1.0 - rate) * state + rate * target
+        else:
+            if (isinstance(t_idx, (int, np.integer)) and 0 <= t_idx < _FIB_TABLE_SIZE
+                    and t_sim == _FIB_TIMES[t_idx]):
+                phase = _FIB_PHASES[t_idx]
+            else:
+                phase = np.exp(1j * 2.0 * np.pi * t_sim)
+            drive = conditioned_u * self.w_in * phase
+            m_op = self._mirror_op(state)
+            d_psi = -1j * dt * (t_sim * m_op * state) + drive
+            psi_bound = self._limit_cycle_map(state + d_psi, t_sim)
+            psi_cand = self.mu - psi_bound
+            leak = np.exp(-self.gamma * dt) * self.spectral_radius
+            return (1.0 - leak) * state + leak * psi_cand
+
     def step(self, u, t_idx, dt=0.1, heal=IDENTITY_HEAL,
              input_prediction=None):
         if not np.isfinite(dt) or dt < 0:
@@ -235,34 +286,12 @@ class FDReservoir:
                       if prepare_input is not None else u)
         conditioned_u = self._condition_input(accepted_u) * self.input_scale
         self.last_input_value = float(accepted_u)
-        if self.multi_timescale:
-            drive = np.tanh(conditioned_u)
-            target = self._reference + (
-                self.w_in * drive + 2.0 * self._quadratic_input_weights * drive**2
-            ) / np.sqrt(self.dim)
-            if self.limit_cycle_feedback:
-                target = target + self.limit_cycle_feedback * self._limit_cycle_map(
-                    self.psi, t_sim
-                )
-            rate, pole, input_gain = self._multiscale_kinetics(dt)
-            if self.complex_modes:
-                self.psi = (self._reference + pole * (self.psi - self._reference)
-                            + input_gain * (target - self._reference))
-            else:
-                self.psi = (1.0 - rate) * self.psi + rate * target
-        else:
-            if (isinstance(t_idx, (int, np.integer)) and 0 <= t_idx < _FIB_TABLE_SIZE
-                    and t_sim == _FIB_TIMES[t_idx]):
-                phase = _FIB_PHASES[t_idx]
-            else:
-                phase = np.exp(1j * 2.0 * np.pi * t_sim)
-            drive = conditioned_u * self.w_in * phase
-            m_op = self._mirror_op(self.psi)
-            d_psi = -1j * dt * (t_sim * m_op * self.psi) + drive
-            psi_bound = self._limit_cycle_map(self.psi + d_psi, t_sim)
-            psi_cand = self.mu - psi_bound
-            leak = np.exp(-self.gamma * dt) * self.spectral_radius
-            self.psi = (1.0 - leak) * self.psi + leak * psi_cand
+        candidate = self._advance_state(self.psi, conditioned_u, t_idx, t_sim, dt)
+        if self.mirror_folding:
+            mirror_frame = self._mirror_op(self.mirror_psi)
+            mirror_frame = self._advance_state(mirror_frame, 0.0, t_idx, t_sim, dt)
+            candidate = self._couple_strands(candidate, self._mirror_op(mirror_frame))
+        self.psi = candidate
         norm = np.linalg.norm(self.psi)
         self.psi = self.psi / norm if norm > 1e-12 else np.ones_like(self.psi) / np.sqrt(self.dim)
         apply_with_input = getattr(heal, "apply_with_input", None)
@@ -273,6 +302,8 @@ class FDReservoir:
             self.psi = np.ones_like(self.psi) / np.sqrt(self.dim)
         else:
             self.psi = self.psi / norm
+        if self.mirror_folding:
+            self.mirror_psi = self._mirror_op(self.psi)
         return self.observables()
 
 
