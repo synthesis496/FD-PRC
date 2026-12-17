@@ -30,7 +30,9 @@ The opt-in `multi_timescale=True` uses `gamma=0.35`, `spectral_radius=0.95` and 
 | 123 / 13 | Multi-timescale | 2.365 | 1.188 | -0.050 |
 | 123 / 13 | Complex modes | 32.186 | 11.540 | -0.029 |
 
-For the seed 7 / 11 protocol in Figure 8, the 64-real-state ESN yields linear capacity 9.724 and quadratic capacity 3.480. The optimized FD mode uses 64 **complex** components (128 real coordinates before normalization), not 64 real states, so this is not an equal-degrees-of-freedom comparison. Both produce 192 direct readout features. For the optimized FD, the lag-40 linear squared correlation is 0.361; with `delay_taps=()` its total linear/quadratic capacities are 35.192/31.936 on this seed. State norms remained 1 and both initial-state trajectories converged on the three tested streams; these observations are empirical and the parameter choices were tuned on this benchmark.
+For the seed 7 / 11 protocol in Figure 8, the 64-real-state ESN yields linear capacity 9.724 and quadratic capacity 3.480. The optimized FD mode uses 64 **complex** components (128 real coordinates before normalization), not 64 real states, so this is not an equal-degrees-of-freedom comparison. Both produce 192 direct readout features.
+
+**Equal-DOF comparison.** `scripts/fig8_autonomous_attractor.py` also runs a 32-complex-component FD (`n_qudits=8`, 64 real coordinates, complex modes, same seeds and protocol) against the 64-real-state ESN. FD-PRC reaches linear/quadratic capacity **18.494/5.226** versus **9.724/3.480** for the ESN, so the advantage persists at equal real degrees of freedom but is smaller than the 64-complex comparison (about 1.9×/1.5× rather than 3.3×/3.2×). It is one seed pair, and parameters were tuned on this benchmark. For the optimized FD, the lag-40 linear squared correlation is 0.361; with `delay_taps=()` its total linear/quadratic capacities are 35.192/31.936 on this seed. State norms remained 1 and both initial-state trajectories converged on the three tested streams; these observations are empirical and the parameter choices were tuned on this benchmark.
 
 ## Simulated sensor blackout
 
@@ -49,16 +51,18 @@ These are single-seed results, not evidence that healing alone caused the differ
 
 `scripts/fig10_blind_blackout.py` evaluates five seeded, shifted windows of a simulated Mackey–Glass trajectory. Each has sensor noise with standard deviation 0.02 and three seeded-sign amplitude-5 impulses before the outage. The sensor is zeroed for 25 steps; the outage is assumed **known**, and each estimator substitutes its own previous prediction for the missing measurement. Neither model receives ground-truth labels or blackout measurements during rollout. Ridge readouts and feature scalers are fitted once on the same initial 700 noisy observations, before the impulses, and remain frozen.
 
-NRMSE is the blackout RMSE against the unperturbed signal divided by the training sensor's standard deviation. FD-PRC uses 32 complex components, `multi_timescale=True`, and `limit_cycle_feedback=0.1`; its ablation only disables healing. Adaptive healing observes the pre-blackout history, then is paused during the known outage so it neither changes the free-running states nor learns from self-generated predictions. The ESN has 32 real components, so equal component counts do not imply equal real degrees of freedom. All estimators receive identical observations and use the same readout and feedback protocol.
+NRMSE is the blackout RMSE against the unperturbed signal divided by the training sensor's standard deviation. FD-PRC uses 32 complex components, `multi_timescale=True`, and `limit_cycle_feedback=0.1`; its ablation only disables healing. Adaptive healing observes the pre-blackout history, then is paused during the known outage so it neither changes the free-running states nor learns from self-generated predictions. The ESN column has 32 real components, so equal component counts do not imply equal real degrees of freedom; the added **equal-DOF** column uses a 64-real-state ESN, matching the 32 complex (64 real) FD coordinates. All estimators receive identical observations and use the same readout and feedback protocol.
 
-| Seed | FD-PRC + adaptive healing | FD-PRC without healing | ESN |
-|---:|---:|---:|---:|
-| 3 | 1.019 | 1.113 | 0.285 |
-| 11 | 1.607 | 1.798 | 1.514 |
-| 21 | 0.431 | 0.267 | 0.987 |
-| 42 | 0.180 | 1.117 | 1.295 |
-| 99 | 0.402 | 0.543 | 0.933 |
-| Mean ± population SD | **0.728 ± 0.520** | **0.968 ± 0.530** | **1.003 ± 0.417** |
+| Seed | FD-PRC + adaptive healing | FD-PRC without healing | ESN (32 real) | ESN (64 real, equal DOF) |
+|---:|---:|---:|---:|---:|
+| 3 | 1.019 | 1.113 | 0.285 | 1.316 |
+| 11 | 1.607 | 1.798 | 1.514 | 1.557 |
+| 21 | 0.431 | 0.267 | 0.987 | 0.760 |
+| 42 | 0.180 | 1.117 | 1.295 | 1.404 |
+| 99 | 0.402 | 0.543 | 0.933 | 0.436 |
+| Mean ± population SD | **0.728 ± 0.520** | **0.968 ± 0.530** | **1.003 ± 0.417** | **1.095 ± 0.425** |
+
+Against the equal-DOF ESN, healed FD-PRC has lower mean NRMSE (0.728 versus 1.095) and wins 4/5 seeds (it loses seed 11: 1.607 versus 1.557). The standard deviations overlap heavily, and the 32-real ESN beats FD-PRC on seed 3, so five seeds do not show a reliable advantage.
 
 The input gate detects all 15 injected impulses across the five trials. The healed mean improves in this small simulation, but not every individual trial improves; this is not evidence of a general or physical-hardware advantage. The bounded map used for feedback is not by itself proof of a limit-cycle attractor.
 

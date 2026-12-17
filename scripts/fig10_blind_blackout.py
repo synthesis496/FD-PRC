@@ -71,11 +71,13 @@ def run_trial(seed, target=None, train_end=700, blackout_at=1200,
     fd_no_healing = FDReservoir(seed=seed, multi_timescale=True,
                                 limit_cycle_feedback=0.1)
     esn = StandardESN(dim=fd.dim, seed=seed)
+    esn_equal_dof = StandardESN(dim=2 * fd.dim, seed=seed)  # 64 real = 32 complex x 2
     predictions = {}
     detected_impulses = []
     models = (("FD-PRC + adaptive healing", fd, healing),
               ("FD-PRC without healing", fd_no_healing, None),
-              ("ESN", esn, None))
+              ("ESN", esn, None),
+              ("ESN (64 real, equal DOF)", esn_equal_dof, None))
     for name, reservoir, heal in models:
         tracker = deepcopy(heal) if heal is not None else IDENTITY_HEAL
         raw = collect(deepcopy(reservoir), history,
@@ -116,7 +118,7 @@ def main():
     stop = start + length
     summary = {}
     colors = {"FD-PRC + adaptive healing": "#2563eb", "FD-PRC without healing": "#059669",
-              "ESN": "#dc2626"}
+              "ESN": "#dc2626", "ESN (64 real, equal DOF)": "#ea580c"}
     for name in colors:
         scores = np.asarray([trial["nrmse"][name] for trial in trials])
         summary[name] = (float(scores.mean()), float(scores.std()))

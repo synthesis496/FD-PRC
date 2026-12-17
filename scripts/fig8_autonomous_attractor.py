@@ -88,6 +88,13 @@ def main():
                                         spectral_radius=0.95, seed=7,
                                         multi_timescale=True, complex_modes=True)
     esn_capacity_reservoir = StandardESN(dim=fd.dim, seed=7)
+    equal_fd = FDReservoir(n_qudits=8, d=4, gamma=0.35, spectral_radius=0.95, seed=7,
+                           multi_timescale=True, complex_modes=True)
+    equal_esn = StandardESN(dim=2 * equal_fd.dim, seed=7)
+    equal_fd_capacity = compute_memory_capacity(equal_fd, max_lag=40, n_samples=2600,
+                                                washout=100, seed=11)
+    equal_esn_capacity = compute_memory_capacity(equal_esn, max_lag=40, n_samples=2600,
+                                                 washout=100, seed=11)
     fd_capacity = compute_memory_capacity(fd_capacity_reservoir, max_lag=40, n_samples=2600,
                                           washout=100, seed=11)
     esn_capacity = compute_memory_capacity(esn_capacity_reservoir, max_lag=40, n_samples=2600,
@@ -155,6 +162,12 @@ def main():
           f"quadratic={fd_capacity['nonlinear_total']:.3f}")
     print(f"Matched ESN MC: linear={esn_capacity['linear_total']:.3f}, "
           f"quadratic={esn_capacity['nonlinear_total']:.3f}")
+    print(f"Equal-DOF FD-PRC (32 complex = 64 real) MC: "
+          f"linear={equal_fd_capacity['linear_total']:.3f}, "
+          f"quadratic={equal_fd_capacity['nonlinear_total']:.3f}")
+    print(f"Equal-DOF ESN (64 real states) MC: "
+          f"linear={equal_esn_capacity['linear_total']:.3f}, "
+          f"quadratic={equal_esn_capacity['nonlinear_total']:.3f}")
     print("Memory and conditional Lyapunov by seed:")
     for reservoir_seed, input_seed in ((7, 11), (42, 0), (123, 13)):
         signal = np.random.default_rng(input_seed).standard_normal(1200)
