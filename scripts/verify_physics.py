@@ -1,33 +1,37 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
 
-from tests import test_physics
+import test_physics
 
 TESTS = [
-    ("Limit Cycle Bounded", test_physics.test_limit_cycle_bounded_orbit),
-    ("Dissipation Forgets", test_physics.test_dissipation_forgets),
-    ("Mirror Involution", test_physics.test_mirror_involution),
-    ("Fibonacci Convergence", test_physics.test_fibonacci_convergence),
-    ("Healing Converges", test_physics.test_healing_converges),
+    ("Limit Cycle Bounded", test_physics.test_limit_cycle_map_is_bounded),
+    ("Dissipation Bounded", test_physics.test_dissipative_evolution_keeps_state_finite_and_normalized),
+    ("Mirror Involution", test_physics.test_mirror_folding_is_an_involution),
+    ("Fibonacci Timing", test_physics.test_fibonacci_time_injection_is_bounded_and_nonconstant),
+    ("Healing Converges", test_physics.test_healing_converges_toward_reference_and_stays_normalized),
 ]
 
 
 def run_test(name, test_fn):
     try:
         test_fn()
-        return f"{name:<25} | PASS"
-    except AssertionError:
-        return f"{name:<25} | FAIL"
+    except AssertionError as error:
+        print(f"{name:<25} | FAIL: {error}")
+        return False
+    print(f"{name:<25} | PASS")
+    return True
 
 
 def main():
     print(f"{'Physics Check':<25} | Status")
     print("-" * 35)
     results = [run_test(name, fn) for name, fn in TESTS]
-    for res in results:
-        print(res)
+    return 0 if all(results) else 1
 
 
-main()
+if __name__ == "__main__":
+    sys.exit(main())
