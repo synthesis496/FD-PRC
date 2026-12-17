@@ -17,19 +17,18 @@ n_tr = int(0.5 * len(u))
 perturb_at = n_tr + 20
 perturb = np.zeros(len(u))
 perturb[perturb_at] = 15.0
+perturbed_u = u + perturb
 
 fd_no = FDReservoir()
-X_no = collect(fd_no, u[:n_tr])
-w_no = ridge_fit(X_no[:-1], u[1:n_tr])
-err_no = [abs(ridge_predict(fd_no.step(u[i] + perturb[i], i), w_no) - u[i + 1])
-          for i in range(n_tr, len(u) - 1)]
+X_no = collect(fd_no, perturbed_u)
+w_no = ridge_fit(X_no[:n_tr - 1], u[1:n_tr])
+err_no = np.abs(ridge_predict(X_no[n_tr:-1], w_no) - u[n_tr + 1:])
 
 fd_h = FDReservoir()
 heal = HealingLayer(fd_h.psi)
-X_h = collect(fd_h, u[:n_tr], heal=heal)
-w_h = ridge_fit(X_h[:-1], u[1:n_tr])
-err_h = [abs(ridge_predict(fd_h.step(u[i] + perturb[i], i, heal=heal), w_h) - u[i + 1])
-         for i in range(n_tr, len(u) - 1)]
+X_h = collect(fd_h, perturbed_u, heal=heal)
+w_h = ridge_fit(X_h[:n_tr - 1], u[1:n_tr])
+err_h = np.abs(ridge_predict(X_h[n_tr:-1], w_h) - u[n_tr + 1:])
 
 fig, ax = plt.subplots(figsize=(8, 4))
 ax.plot(err_no, label="FD-PRC (no heal)", lw=1.3)
@@ -42,3 +41,4 @@ ax.legend()
 ax.grid(alpha=0.3)
 fig.tight_layout()
 fig.savefig(OUT / "fig3_recovery.png", dpi=150)
+plt.close(fig)

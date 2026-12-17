@@ -48,7 +48,7 @@ The following SVGs are tracked publication figures. The current scripts produce 
 
 ![Recovery after perturbation](docs/figures/fig3_recovery.svg)
 
-The tracked figure depicts a recovery experiment with a single input perturbation after the training interval. The current `fig3_recovery.py` cannot regenerate it: it passes a one-dimensional raw reservoir output to a readout trained on collected features, and `ridge_predict` requires a two-dimensional feature matrix.
+`fig3_recovery.py` injects a single +15 input perturbation after the training interval and compares prediction errors against the unperturbed signal, with and without healing. As in the other baseline scripts, `collect` standardizes features over the whole supplied sequence, including the perturbation and test interval.
 
 ### Figure 4 — Pillar ablation
 
@@ -110,15 +110,23 @@ The following independently runnable baseline scripts write PNGs to the reposito
 ```bash
 python scripts/fig1_accuracy.py
 python scripts/fig2_noise_sweep.py
+python scripts/fig3_recovery.py
 python scripts/fig4_ablation.py
 python scripts/fig5_trajectory.py
 python scripts/fig6_readout_compare.py
 ```
 
-`fig3_recovery.py` currently fails as described above; consequently, `scripts/run_all.py` also stops at Figure 3. `scripts/verify_physics.py` currently imports `tests` without ensuring the repository root is on the import path and refers to test functions that no longer exist. Use the actual test suite instead:
+Alternatively, run all six baseline scripts together:
+
+```bash
+python scripts/run_all.py
+```
+
+Run the physics checks or the complete test suite:
 
 ```bash
 python -m pip install -e ".[dev]"
+python scripts/verify_physics.py
 python -m pytest -q
 ```
 
