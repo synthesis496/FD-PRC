@@ -140,6 +140,21 @@ def test_innovation_gate_uses_local_polynomial_prediction_when_missing():
     assert prediction == pytest.approx(9.0)
 
 
+def test_step_guard_suppresses_forecast_lag_but_not_impulse_or_flatline():
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=4,
+                           input_step_threshold=0.5, flatline_window=3)
+    for i, value in enumerate([0.0, 0.1, 0.0, 0.1]):
+        healing.prepare_input(value, i, prediction=value)
+    healing.prepare_input(0.2, 4, prediction=-1.0)
+    assert not healing.last_input_anomaly
+    healing.prepare_input(2.0, 5, prediction=0.2)
+    assert healing.last_input_anomaly
+    assert healing.last_input_value == pytest.approx(0.2, abs=1e-5)
+    for i in range(6, 9):
+        healing.prepare_input(0.0, i, prediction=0.2)
+    assert healing.last_flatline and healing.last_input_gate == 1.0
+
+
 def test_periodic_innovation_baseline_does_not_learn_shocks():
     healing = HealingLayer(np.ones(4), adaptive=True, warmup=10, alpha=0.05, k=5)
     clean = np.sin(np.arange(100) * 2 * np.pi / 40)
@@ -255,6 +270,7 @@ def test_autonomous_seed_uses_sanitized_delay_features():
     {"flatline_window": 1}, {"flatline_window": -1}, {"flatline_window": True},
     {"flatline_window": 2.5}, {"flatline_tolerance": -1},
     {"flatline_tolerance": np.nan},
+    {"input_step_threshold": -1}, {"input_step_threshold": np.nan},
 ])
 def test_invalid_adaptive_configuration(kwargs):
     with pytest.raises(ValueError):

@@ -81,6 +81,10 @@ def test_forecast_readout_stream_matches_python(tmp_path):
 
 def test_export_rejects_unsupported_and_advanced_state(tmp_path):
     reservoir, healing, scaler, readout = pipeline()
+    healing.input_step_threshold = 0.5
+    with pytest.raises(ValueError, match="input_step_threshold"):
+        export_to_c(reservoir, healing, scaler, readout, tmp_path)
+    healing.input_step_threshold = 0.0
     with pytest.raises(ValueError, match="32-component"):
         export_to_c(FDReservoir(), healing, scaler, readout, tmp_path)
     reservoir.step(0.1, 0, heal=healing)

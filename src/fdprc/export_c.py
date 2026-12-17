@@ -49,6 +49,8 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     if (type(healing) is not HealingLayer or not healing.adaptive
             or healing.reference.shape != reservoir.psi.shape):
         raise ValueError("requires an adaptive HealingLayer matching the reservoir")
+    if healing.input_step_threshold != 0:
+        raise ValueError("input_step_threshold is not supported by the C exporter")
     if (healing._observations or healing._input_observations or healing._pending_input is not None
             or healing._accepted_inputs or healing._flatline_count
             or not np.array_equal(healing.psi_ref, healing.reference)):

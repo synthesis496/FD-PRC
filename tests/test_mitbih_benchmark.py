@@ -49,6 +49,14 @@ def test_template_validation_only_reads_training_portion():
     assert np.isfinite(list(scores.values())).all()
 
 
+def test_gate_calibration_uses_only_training_observations():
+    observed = np.sin(np.arange(200) / 10)
+    threshold = benchmark.calibrate_step_threshold(observed, 100)
+    observed[100:] = np.nan
+    assert benchmark.calibrate_step_threshold(observed, 100) == threshold
+    assert threshold == pytest.approx(np.quantile(np.abs(np.diff(observed[:100])), 0.999))
+
+
 def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_path):
     clean, beats, _ = benchmark.load_record(offline=True)
     observed, spikes, dropouts = benchmark.corrupt(clean, beats, 5000)
@@ -114,6 +122,23 @@ def test_gate_counts_beat_false_alarms_separately():
     assert scores["eligible_beats"] == scores["beat_false_alarms"] == 1
 
 
+def test_calibrated_gate_improves_bundled_ecg_spike_precision_and_rmse():
+    clean, beats, _ = benchmark.load_record(offline=True)
+    observed, spikes, dropouts = benchmark.corrupt(clean, beats, 5000)
+    results = []
+    for calibrated in (False, True):
+        prediction, trace, _, _ = benchmark.shared_healed_predict(
+            observed, clean, 5000, 42, 3, calibrate_gate=calibrated)
+        flags = np.asarray(trace.input_gate_history) >= 0.5
+        scores = benchmark.gate_scores(flags & ~trace.flatline_history,
+                                       spikes, dropouts, beats, 5000)
+        rmse = np.sqrt(np.mean((prediction[5000:] - clean[5000:]) ** 2))
+        results.append((scores, rmse))
+    assert results[1][0]["precision"] > results[0][0]["precision"]
+    assert results[1][0]["recall"] >= results[0][0]["recall"]
+    assert results[1][1] < results[0][1]
+
+
 def test_shared_stream_matches_collect_and_runs_one_state_update_per_sample(monkeypatch):
     inputs = 0.1 * np.sin(np.arange(160) * 0.2)
     inputs[120:135] = 0
@@ -136,7 +161,8 @@ def test_shared_stream_matches_collect_and_runs_one_state_update_per_sample(monk
     np.testing.assert_allclose(actual, expected, atol=1e-12)
 
 
-def test_compiled_backend_matches_python_and_ignores_test_targets():
+@pytest.mark.parametrize("calibrate_gate", [False, True])
+def test_compiled_backend_matches_python_and_ignores_test_targets(calibrate_gate):
     pytest.importorskip("numba")
     clean, _, _ = benchmark.load_record(offline=True)
     clean = clean[:1800]
@@ -146,8 +172,10 @@ def test_compiled_backend_matches_python_and_ignores_test_targets():
     observed[1500] += 2.0
     dropouts = np.zeros(len(clean), dtype=bool)
     dropouts[1200:1215] = True
-    python = benchmark.shared_healed_predict(observed, clean, 1000, 42, 3)
-    compiled = benchmark.compiled_healed_predict(observed, clean, 1000, 42, 3)
+    python = benchmark.shared_healed_predict(observed, clean, 1000, 42, 3,
+                                             calibrate_gate=calibrate_gate)
+    compiled = benchmark.compiled_healed_predict(observed, clean, 1000, 42, 3,
+                                                 calibrate_gate=calibrate_gate)
     for index in (0, 2, 3):
         np.testing.assert_allclose(compiled[index], python[index], rtol=1e-9, atol=1e-10)
     np.testing.assert_allclose(compiled[1].input_gate_history, python[1].input_gate_history,
@@ -158,7 +186,8 @@ def test_compiled_backend_matches_python_and_ignores_test_targets():
     assert np.isfinite(compiled[3][1602:1645]).all()
     changed = clean.copy()
     changed[1000:] = np.nan
-    altered = benchmark.compiled_healed_predict(observed, changed, 1000, 42, 3)
+    altered = benchmark.compiled_healed_predict(observed, changed, 1000, 42, 3,
+                                                calibrate_gate=calibrate_gate)
     np.testing.assert_array_equal(compiled[0], altered[0])
 
 

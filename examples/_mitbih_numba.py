@@ -42,7 +42,7 @@ def esn_features(observed, weights, win):
 def healed_segment(observed, start, stop, train_len, flatline_window, psi, reference,
                    psi_ref, pole, win, wquad, gain, z_history, stats, delays,
                    raw, forecasts, gates, flatlines, mean, scale, weights, bias, damping,
-                   train_reference, template):
+                   train_reference, template, step_threshold):
     """Evaluate the fixed 32-component complex benchmark reservoir and adaptive gate."""
     for i in range(start, stop):
         value = observed[i]
@@ -98,6 +98,10 @@ def healed_segment(observed, start, stop, train_len, flatline_window, psi, refer
             threshold = stats[4] + 10.0 * input_scale
             gate = (1.0 / (1.0 + math.exp(-max(-60.0, min(60.0,
                     (innovation - threshold) / input_scale))))) if stats[3] >= 50 else 0.0
+            if step_threshold > 0.0 and stats[0] > 0:
+                step_gate = 1.0 / (1.0 + math.exp(-max(-60.0, min(60.0,
+                    (abs(value - stats[15]) - step_threshold) / input_scale))))
+                gate = min(gate, step_gate)
             if gate < 0.5:
                 bounded = min(innovation, stats[4] + 3.0 * input_scale)
                 delta = bounded - stats[4]
@@ -106,6 +110,7 @@ def healed_segment(observed, start, stop, train_len, flatline_window, psi, refer
                 stats[3] += 1
         gates[i] = gate
         accepted = value * (1.0 - gate) + prediction * gate
+        stats[15] = accepted
         stats[0] += 1
         delta = accepted - stats[1]
         stats[1] += delta / stats[0]

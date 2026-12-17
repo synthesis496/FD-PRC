@@ -138,7 +138,16 @@ def _validate_healed_inputs(observed, clean, train_len, flatline_window, damping
     return observed, clean
 
 
-def shared_healed_predict(observed, clean, train_len, seed, flatline_window, damping=0.25):
+def calibrate_step_threshold(observed, train_len):
+    """Estimate a high normal step size from the observed training portion only."""
+    training = np.asarray(observed, dtype=float)[:train_len]
+    if training.ndim != 1 or len(training) < 2 or not np.isfinite(training).all():
+        raise ValueError("calibration requires at least two finite training observations")
+    return float(np.quantile(np.abs(np.diff(training)), 0.999))
+
+
+def shared_healed_predict(observed, clean, train_len, seed, flatline_window, damping=0.25,
+                          calibrate_gate=False):
     """Run one reservoir with training-only nearest-history flatline recovery."""
     observed, clean = _validate_healed_inputs(
         observed, clean, train_len, flatline_window, damping)
@@ -191,6 +200,8 @@ def shared_healed_predict(observed, clean, train_len, seed, flatline_window, dam
     for i in range(train_len):
         step(i, previous)
         previous = reservoir.last_input_value
+    if calibrate_gate:
+        healing.input_step_threshold = calibrate_step_threshold(observed, train_len)
     scaler = FeatureScaler().fit(raw[:train_len])
     training = scaler.transform(raw[:train_len])
     forecast_readout = RidgeReadout(alpha=1.0).fit(training[:-1], clean[1:train_len])
@@ -208,7 +219,8 @@ def shared_healed_predict(observed, clean, train_len, seed, flatline_window, dam
     return prediction, trace, raw, forecasts
 
 
-def compiled_healed_predict(observed, clean, train_len, seed, flatline_window, damping=0.25):
+def compiled_healed_predict(observed, clean, train_len, seed, flatline_window, damping=0.25,
+                            calibrate_gate=False):
     """Compiled equivalent of the benchmark's fixed complex FD/healing configuration."""
     from _mitbih_numba import healed_segment
 
@@ -226,26 +238,28 @@ def compiled_healed_predict(observed, clean, train_len, seed, flatline_window, d
     psi = reservoir.psi.copy()
     psi_ref = healing.psi_ref.copy()
     z_history = np.zeros(n)
-    stats = np.zeros(15)
+    stats = np.zeros(16)
     stats[12] = observed[0]
     delays = np.zeros(10)
 
-    def run(start, stop, mean, scale, weights, bias):
+    def run(start, stop, mean, scale, weights, bias, step_threshold):
         healed_segment(observed, start, stop, train_len, flatline_window, psi,
                        reservoir._reference, psi_ref, pole, reservoir.w_in,
                        reservoir._quadratic_input_weights, gain, z_history, stats,
                        delays, raw, forecasts, gates, flatlines, mean, scale, weights, bias,
-                       damping, clean[:train_len], template)
+                       damping, clean[:train_len], template, step_threshold)
 
     zeros, ones = np.zeros(46), np.ones(46)
     template = np.zeros(32)
-    run(0, train_len, zeros, ones, zeros, 0.0)
+    run(0, train_len, zeros, ones, zeros, 0.0, 0.0)
     scaler = FeatureScaler().fit(raw[:train_len])
     training = scaler.transform(raw[:train_len])
     forecast_readout = RidgeReadout(alpha=1.0).fit(training[:-1], clean[1:train_len])
     readout = RidgeReadout(alpha=1.0).fit(training, clean[:train_len])
     stats[12] = float(forecast_readout.predict(training[-1:])[0])
-    run(train_len, n, scaler.mean, scaler.std, forecast_readout.w, forecast_readout.bias)
+    step_threshold = calibrate_step_threshold(observed, train_len) if calibrate_gate else 0.0
+    run(train_len, n, scaler.mean, scaler.std, forecast_readout.w, forecast_readout.bias,
+        step_threshold)
     prediction = readout.predict(scaler.transform(raw))
     mask = flatlines.copy()
     mask[:train_len] = False
@@ -273,7 +287,8 @@ def gate_scores(gate, spikes, dropouts, beats, train_len, radius=18):
             "beat_false_alarms": flagged_beats, "eligible_beats": eligible}
 
 
-def run_benchmark(clean, beats, train_len=5000, seed=42, backend="python"):
+def run_benchmark(clean, beats, train_len=5000, seed=42, backend="python",
+                  calibrate_gate=True):
     """Fit on paired training samples; use causal features and frozen readouts in test."""
     if backend not in ("python", "numba"):
         raise ValueError("backend must be 'python' or 'numba'")
@@ -293,7 +308,7 @@ def run_benchmark(clean, beats, train_len=5000, seed=42, backend="python"):
         if flatline_window is not None:
             healed = compiled_healed_predict if backend == "numba" else shared_healed_predict
             prediction, healing, raw, forecasts = healed(
-                observed, clean, train_len, seed, flatline_window)
+                observed, clean, train_len, seed, flatline_window, calibrate_gate=calibrate_gate)
         elif name == "ESN" and backend == "numba":
             from _mitbih_numba import esn_features
             reservoir = make_reservoir()
@@ -337,6 +352,8 @@ def run_benchmark(clean, beats, train_len=5000, seed=42, backend="python"):
             "accepted_inputs": accepted_inputs, "forecasts": applied_forecasts,
             "predictions": predictions,
             "metrics": metrics, "gate_scores": gate_scores(gate, spikes, dropouts, beats, train_len),
+            "spike_gate_scores": gate_scores(gate & ~flatlines, spikes, dropouts, beats, train_len),
+            "step_threshold": calibrate_step_threshold(observed, train_len) if calibrate_gate else 0.0,
             "train_len": train_len, "backend": backend}
 
 
@@ -351,7 +368,11 @@ def print_results(result, source):
     print(f"Input gate, spike samples: precision={scores['precision']:.3f} "
           f"({scores['tp']}/{scores['flagged']} flagged), recall={scores['recall']:.3f} "
           f"({scores['tp']}/{scores['spike_samples']} spike samples).")
-    print(f"Uncorrupted annotated beats with a gate event within ±18 samples: "
+    scores = result["spike_gate_scores"]
+    print(f"Innovation gate excluding flatline detections: precision={scores['precision']:.3f} "
+          f"({scores['tp']}/{scores['flagged']} flagged), recall={scores['recall']:.3f}; "
+          f"training-calibrated step threshold={result['step_threshold']:.5f} mV.")
+    print(f"Uncorrupted annotated beats with an innovation gate event within ±18 samples: "
           f"{scores['beat_false_alarms']}/{scores['eligible_beats']}.")
     flatlines = result["flatlines"]
     heldout = np.arange(len(flatlines)) >= result["train_len"]
@@ -411,6 +432,8 @@ def main():
     parser.add_argument("--offline", action="store_true", help="use the bundled PhysioNet excerpt")
     parser.add_argument("--backend", choices=("python", "numba"), default="python",
                         help="execution backend; numba requires the accelerated extra")
+    parser.add_argument("--legacy-gate", action="store_true",
+                        help="disable the training-calibrated step-change guard")
     parser.add_argument("--validate-templates", action="store_true",
                         help="run the training-only template validation instead of the benchmark")
     args = parser.parse_args()
@@ -431,7 +454,8 @@ def main():
         esn_startup = 1000 * (perf_counter() - start)
         print(f"Numba first-call JIT/cache loading plus probe setup: FD {fd_startup:.1f} ms; "
               f"ESN {esn_startup:.1f} ms (excluded from table; includes cache if present).")
-    result = run_benchmark(clean, beats, backend=args.backend)
+    result = run_benchmark(clean, beats, backend=args.backend,
+                           calibrate_gate=not args.legacy_gate)
     print_results(result, source)
     output = ROOT / "docs" / "figures" / "fig12_mitbih_real_ecg.svg"
     save_figure(result, output)

@@ -14,11 +14,14 @@ class HealingLayer:
     and the reservoir's input conditioner.
     ``flatline_window`` optionally replaces repeated raw samples with the
     supplied prediction after that many samples; zero disables this detector.
+    ``input_step_threshold``, when positive, also requires a sufficiently
+    large change from the previous accepted input for an innovation alarm.
+    It must be calibrated in the input's units using training data only.
     """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
                  warmup=30, alpha=0.02, k=10.0, flatline_window=0,
-                 flatline_tolerance=1e-6):
+                 flatline_tolerance=1e-6, input_step_threshold=0.0):
         if not isinstance(adaptive, (bool, np.bool_)):
             raise ValueError("adaptive must be a boolean")
         if not np.isfinite(gamma_heal) or gamma_heal < 0:
@@ -37,6 +40,8 @@ class HealingLayer:
             raise ValueError("flatline_window must be zero or an integer of at least 2")
         if not np.isfinite(flatline_tolerance) or flatline_tolerance < 0:
             raise ValueError("flatline_tolerance must be finite and non-negative")
+        if not np.isfinite(input_step_threshold) or input_step_threshold < 0:
+            raise ValueError("input_step_threshold must be finite and non-negative")
         self.reference = np.array(initial_psi, dtype=complex, copy=True)
         self.reference /= np.linalg.norm(self.reference) + 1e-12
         self.gamma_heal = gamma_heal
@@ -51,6 +56,7 @@ class HealingLayer:
         self.k = float(k)
         self.flatline_window = int(flatline_window)
         self.flatline_tolerance = float(flatline_tolerance)
+        self.input_step_threshold = float(input_step_threshold)
         self._flatline_anchor = None
         self._flatline_count = 0
         self.last_flatline = False
@@ -108,6 +114,10 @@ class HealingLayer:
             self._sigmoid((innovation - threshold) / scale)
             if self._input_observations >= self.warmup else 0.0
         )
+        if self.input_step_threshold > 0 and self.last_input_value is not None:
+            step_gate = self._sigmoid(
+                (abs(value - self.last_input_value) - self.input_step_threshold) / scale)
+            self.last_input_gate = min(self.last_input_gate, step_gate)
         self.last_input_anomaly = self.last_input_gate >= 0.5
         if self.last_input_anomaly:
             self.input_anomaly_count += 1
