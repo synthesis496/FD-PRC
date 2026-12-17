@@ -1,5 +1,7 @@
 """Fibonacci-dissipative physical reservoir computing public API."""
 
+__version__ = "3.0.0"
+
 from .reservoir import (
     FDReservoir, FDNoFib, FDNoMirror, FDNoLimitCycle,
     IDENTITY_HEAL, PHI, fibonacci_word,
