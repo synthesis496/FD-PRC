@@ -156,7 +156,7 @@ PhysioNet DNS and WFDB were unavailable in this run; **no independent-record or 
 
 These controls show that the frozen model can perform worse than the corrupted input under a distribution shift; they do not measure cross-patient generalization, arrhythmia safety or confidence intervals. Actual records, multiple patients, varied artifacts and independently selected parameters are needed before making those claims.
 
-## Quantum circuit noise simulation
+## Quantum circuit simulation and IBM hardware run
 
 `examples/quantum_benchmark.py` uses four qubits. The original fresh-circuit models reset and re-encode qubit 0 and measure all four qubits per input; their output contains four measured Z expectations and 16 basis probabilities, and **no quantum state persists between inputs**. A matched two-readout fresh variant measures only qubits 0 and 1 and adds memory-to-readout CNOTs. The persistent variant uses the same two-readout gate layer in one time-ordered dynamic circuit: it measures qubits 0 and 1 at each step, resets those readout qubits before the next step, and leaves qubits 2 and 3 unmeasured and unreset. The latter can retain quantum coherence within each shot and influence later measurements, although measurement backaction and noise can destroy it. Both two-readout variants produce two Z expectations and four joint probabilities. All variants also receive classical delays 0–3; the comparison does not isolate a pure quantum-memory contribution.
 
@@ -176,9 +176,19 @@ The target is the next sample of one simulated Mackey–Glass series, normalized
 | Noisy persistent + golden echo, 2 readout qubits | 0.82714 |
 | Noisy persistent + classical adaptive healing, 2 readout qubits | 0.78220 |
 
-In this single seeded simulation the original healed input gate flags 2/2 injected spike samples and 3/5 flatline samples. Golden echo is slightly worse than persistent memory without echo, and both perform worse than the fresh two-readout model; this is not evidence of a general disadvantage or advantage. Healing and no-healing receive identical raw inputs but encode different accepted inputs, so the comparison does not isolate a correction of quantum noise. It is not evidence of QPU performance, quantum advantage or general robustness.
+In this single seeded simulation the original healed input gate flags 2/2 injected spike samples and 3/5 flatline samples. Golden echo is slightly worse than persistent memory without echo, and both perform worse than the fresh two-readout model; this is not evidence of a general disadvantage or advantage. Healing and no-healing receive identical raw inputs but encode different accepted inputs, so the comparison does not isolate a correction of quantum noise. These simulation results are not evidence of QPU performance, quantum advantage or general robustness.
 
-Persistent mode requires the whole input stream before circuit submission; it cannot retain quantum state across calls, and there is no measurement-driven classical feedback during execution. Its circuit depth and classical-bit count grow with stream length. Finite-shot estimates at earlier steps can change when a later circuit suffix changes because simulator sampling/transpilation depends on the whole circuit, even though the pre-measurement circuit prefix is causal. Reproduce with `python -m pip install -e ".[quantum]"` and `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/quantum_benchmark.py`. This run used Qiskit 2.6.3, Aer 0.18.4 and IBM Runtime 0.52.1. The optional `--ibm [--backend NAME]` path requires `IBM_QUANTUM_TOKEN`, uses Runtime SamplerV2 and submits all 240 fresh-mode circuits in one job; it may incur queue delays or charges. Persistent-mode Runtime execution was exercised only on a local fake backend, **not a live QPU**; actual backend dynamic-circuit support, limits, hardware errors and results may differ.
+### Live IBM Quantum run
+
+`python examples/quantum_benchmark.py --ibm` was run once on IBM Quantum backend `ibm_fez` (open-instance), using four qubits, 1,024 shots, 160 training input steps and 80 held-out test input steps. All 240 fresh-mode circuits were submitted in one SamplerV2 batch job.
+
+| Model | Held-out RMSE (training-normalized) | Runtime |
+|---|---:|---:|
+| IBM QPU + classical adaptive healing (`ibm_fez`) | 0.46980 | 123.54 s total |
+
+The classical input gate detected 2/2 injected spike samples and 3/5 flatline samples. This is a **single hardware run**, not a repeated or statistically characterized result. Healing gates classical inputs before submission and post-processes measured counts; it does not correct hardware errors. The result is not evidence of quantum advantage or general performance.
+
+Persistent mode requires the whole input stream before circuit submission; it cannot retain quantum state across calls, and there is no measurement-driven classical feedback during execution. Its circuit depth and classical-bit count grow with stream length. Finite-shot estimates at earlier steps can change when a later circuit suffix changes because simulator sampling/transpilation depends on the whole circuit, even though the pre-measurement circuit prefix is causal. Reproduce the simulation with `python -m pip install -e ".[quantum]"` and `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/quantum_benchmark.py`. The simulation used Qiskit 2.6.3, Aer 0.18.4 and IBM Runtime 0.52.1. The optional `--ibm [--backend NAME]` path requires `IBM_QUANTUM_TOKEN`, uses Runtime SamplerV2 and submits all 240 fresh-mode circuits in one job; it may incur queue delays or charges. Persistent-mode Runtime execution was exercised only on a local fake backend, **not on live hardware**; actual backend dynamic-circuit support, limits, hardware errors and results may differ.
 
 ## C99 edge export
 
