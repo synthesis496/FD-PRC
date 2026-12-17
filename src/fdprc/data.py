@@ -90,7 +90,7 @@ def _apply_ufold_mirror_compression(states, target_dim=32):
     Folds symmetric halves of the raw observable vector to cancel symmetric
     noise while extracting nonlinear bilinear cross-couplings between mirror pairs.
     """
-    n_steps, raw_dim = states.shape
+    _, raw_dim = states.shape
     half = raw_dim // 2
     first_half = states[:, :half]
     mirror_half = states[:, raw_dim - 1:raw_dim - 1 - half:-1]
@@ -103,8 +103,10 @@ def _apply_ufold_mirror_compression(states, target_dim=32):
     folded = np.column_stack((antisym, bilinear))
     if folded.shape[1] >= target_dim:
         # Pool evenly into compact target_dim observables
-        chunks = np.array_split(folded, target_dim, axis=1)
-        return np.column_stack([np.mean(c, axis=1) for c in chunks])
+        sizes = np.full(target_dim, folded.shape[1] // target_dim, dtype=int)
+        sizes[:folded.shape[1] % target_dim] += 1
+        starts = np.r_[0, np.cumsum(sizes[:-1])]
+        return np.add.reduceat(folded, starts, axis=1) / sizes
     return folded
 
 

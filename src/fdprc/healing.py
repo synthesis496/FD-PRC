@@ -1,4 +1,5 @@
 import numpy as np
+import math
 from .reservoir import FIB_CACHE, PHI
 
 
@@ -76,19 +77,18 @@ class HealingLayer:
                 else 0.05 * (0.5 + 0.5 * self._fib_time(t_idx) / PHI))
 
     def _predict_input(self):
-        if not self._accepted_inputs:
+        history = self._accepted_inputs[-3:]
+        if not history:
             return 0.0
-        history = np.asarray(self._accepted_inputs[-3:], dtype=float)
-        if history.size == 1:
-            return float(history[-1])
-        degree = min(2, history.size - 1)
-        x = np.arange(history.size, dtype=float)
-        coefficients = np.polyfit(x, history, degree)
-        return float(np.polyval(coefficients, history.size))
+        if len(history) == 1:
+            return history[-1]
+        if len(history) == 2:
+            return 2.0 * history[-1] - history[-2]
+        return 3.0 * history[-1] - 3.0 * history[-2] + history[-3]
 
     @staticmethod
     def _sigmoid(value):
-        return float(1.0 / (1.0 + np.exp(-np.clip(value, -60.0, 60.0))))
+        return 1.0 / (1.0 + math.exp(-max(-60.0, min(60.0, value))))
 
     def _input_excess(self, value, t_idx, prediction=None):
         value = float(value)

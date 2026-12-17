@@ -1,4 +1,5 @@
 import numpy as np
+import math
 
 PHI = (1.0 + np.sqrt(5.0)) / 2.0
 
@@ -115,7 +116,11 @@ class FDReservoir:
             if self.multi_timescale else np.full(self.n, self.gamma)
         )
         self._mode_phases = np.repeat(np.linspace(0.0, 3.0, self.n), self.d)
+        self._kinetics_key = None
+        self._kinetics = None
         self.delay_taps = taps
+        self._delay_weights = tuple(1.0 / (rank + 1)
+                                    for rank in range(1, len(taps) + 1))
         self._input_count = 0
         self._input_mean = 0.0
         self._input_m2 = 0.0
@@ -145,17 +150,16 @@ class FDReservoir:
         self._input_mean += delta / self._input_count
         self._input_m2 += delta * (u - self._input_mean)
         variance = self._input_m2 / max(self._input_count - 1, 1)
-        z = (u - self._input_mean) / np.sqrt(max(variance, 1e-8))
-        z = float(np.clip(z, -5.0, 5.0))
+        z = (u - self._input_mean) / math.sqrt(max(variance, 1e-8))
+        z = max(-5.0, min(5.0, z))
         self._input_history.append(z)
 
-        values = [z]
-        weights = [1.0]
-        for rank, delay in enumerate(self.delay_taps, start=1):
+        total, weight_sum = z, 1.0
+        for delay, weight in zip(self.delay_taps, self._delay_weights):
             if len(self._input_history) > delay:
-                values.append(self._input_history[-1 - delay])
-                weights.append(1.0 / (rank + 1))
-        return float(np.average(values, weights=weights))
+                total += self._input_history[-1 - delay] * weight
+                weight_sum += weight
+        return total / weight_sum
 
     def _fib_time(self, t_idx):
         """Quasi-periodic Fibonacci-word timing with golden-ratio folding."""
@@ -187,6 +191,23 @@ class FDReservoir:
         mag = np.tanh(np.abs(z))
         phase = np.angle(z) + self.beta * t_self_similar
         return mag * np.exp(1j * phase)
+
+    def _multiscale_kinetics(self, dt):
+        key = (dt, self.spectral_radius, self.gamma, self.d, self.complex_modes,
+               tuple(self.block_gammas), tuple(self._mode_phases))
+        if key != self._kinetics_key:
+            rate = np.repeat(self.spectral_radius * -np.expm1(-self.block_gammas * dt),
+                             self.d)
+            if self.complex_modes:
+                phase = (self._mode_phases * dt * self.gamma
+                         * self.spectral_radius / (0.035 * 0.95))
+                pole = (1.0 - rate) * np.exp(1j * phase)
+                gain = 3.0 * self.spectral_radius * -np.expm1(-self.gamma * dt)
+                self._kinetics = (rate, pole, gain)
+            else:
+                self._kinetics = (rate, None, None)
+            self._kinetics_key = key
+        return self._kinetics
 
     def observables(self):
         """Return finite, bounded physical observables for the current state."""
@@ -223,13 +244,8 @@ class FDReservoir:
                 target = target + self.limit_cycle_feedback * self._limit_cycle_map(
                     self.psi, t_sim
                 )
-            rate = self.spectral_radius * -np.expm1(-self.block_gammas * dt)
-            rate = np.repeat(rate, self.d)
+            rate, pole, input_gain = self._multiscale_kinetics(dt)
             if self.complex_modes:
-                phase = (self._mode_phases * dt * self.gamma
-                         * self.spectral_radius / (0.035 * 0.95))
-                pole = (1.0 - rate) * np.exp(1j * phase)
-                input_gain = 3.0 * self.spectral_radius * -np.expm1(-self.gamma * dt)
                 self.psi = (self._reference + pole * (self.psi - self._reference)
                             + input_gain * (target - self._reference))
             else:
