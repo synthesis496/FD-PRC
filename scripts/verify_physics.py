@@ -10,6 +10,7 @@ import test_physics
 TESTS = [
     ("Limit Cycle Bounded", test_physics.test_limit_cycle_map_is_bounded),
     ("Dissipation Bounded", test_physics.test_dissipative_evolution_keeps_state_finite_and_normalized),
+    ("Complex Modes Stable", test_physics.test_complex_mode_dynamics_are_stable),
     ("Mirror Involution", test_physics.test_mirror_folding_is_an_involution),
     ("Fibonacci Timing", test_physics.test_fibonacci_time_injection_is_bounded_and_nonconstant),
     ("Healing Converges", test_physics.test_healing_converges_toward_reference_and_stays_normalized),

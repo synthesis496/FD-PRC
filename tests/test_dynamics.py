@@ -149,6 +149,16 @@ def test_multitimescale_improves_heldout_memory_and_remains_stable():
     assert verify_echo_state_property(multiscale, signal)["converged"]
 
 
+def test_complex_modes_improve_heldout_memory():
+    reservoir = FDReservoir(n_qudits=16, seed=7, multi_timescale=True,
+                            complex_modes=True)
+    capacity = compute_memory_capacity(reservoir, max_lag=40, n_samples=2600,
+                                       washout=100, seed=11)
+    assert capacity["linear_total"] > 9.724
+    assert capacity["nonlinear_total"] > 3.480
+    assert capacity["linear"][-1] > 0.2
+
+
 @pytest.mark.parametrize("kwargs", [
     {"max_lag": 0}, {"max_lag": 40, "n_samples": 50},
     {"train_fraction": 0.99}, {"alpha": -1},

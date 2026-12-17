@@ -34,7 +34,7 @@ def test_physics_verifier_runs_outside_repository(tmp_path):
         [sys.executable, str(ROOT / "scripts" / "verify_physics.py")],
         cwd=tmp_path, text=True, capture_output=True, check=True,
     )
-    assert result.stdout.count("| PASS") == 5
+    assert result.stdout.count("| PASS") == 6
 
 
 def test_physics_verifier_reports_failure(monkeypatch, capsys):

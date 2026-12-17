@@ -88,6 +88,41 @@ def test_multitimescale_rates_are_geometric_and_states_remain_bounded():
         assert np.linalg.norm(reservoir.psi) == pytest.approx(1.0)
 
 
+def test_complex_mode_observables_preserve_both_quadratures():
+    reservoir = FDReservoir(n_qudits=2, d=2, multi_timescale=True,
+                            complex_modes=True)
+    state = np.array([1 + 2j, 2 - 1j, -1 + 0.5j, 0.2 - 3j])
+    reservoir.psi = state / np.linalg.norm(state)
+    scaled = reservoir.psi * np.sqrt(reservoir.dim)
+    np.testing.assert_allclose(reservoir.observables(),
+                               np.r_[scaled.real, scaled.imag, abs(scaled) ** 2])
+    changed = reservoir.psi.copy()
+    changed[0] = changed[0].conjugate()
+    reservoir.psi = changed
+    assert reservoir.observables()[reservoir.dim] == pytest.approx(-scaled.imag[0])
+
+
+def test_complex_modes_can_be_selected_through_config():
+    from fdprc.config import ExperimentConfig, ReservoirConfig, build_reservoir
+
+    config = ExperimentConfig(reservoir=ReservoirConfig(
+        multi_timescale=True, complex_modes=True,
+    ))
+    reservoir = build_reservoir(config)
+    assert reservoir.complex_modes
+    assert reservoir.multi_timescale
+
+
+@pytest.mark.parametrize("kwargs", [{"gamma": 0}, {"spectral_radius": 0}])
+def test_complex_modes_freeze_without_evolution(kwargs):
+    reservoir = FDReservoir(seed=7, multi_timescale=True, complex_modes=True,
+                            **kwargs)
+    before = reservoir.psi.copy()
+    for i in range(10):
+        reservoir.step(1, i)
+    np.testing.assert_allclose(reservoir.psi, before, atol=1e-11)
+
+
 def test_multitimescale_is_opt_in_and_zero_gamma_freezes_state():
     original = FDReservoir(seed=7)
     explicit = FDReservoir(seed=7, multi_timescale=False)
@@ -108,6 +143,7 @@ def test_multitimescale_is_opt_in_and_zero_gamma_freezes_state():
     {"gamma": -1}, {"gamma": np.nan}, {"multi_timescale": "yes"},
     {"n_qudits": 0}, {"d": 0},
     {"gamma": 1e308, "multi_timescale": True},
+    {"complex_modes": "yes"}, {"complex_modes": True},
 ])
 def test_invalid_multitimescale_configuration_is_rejected(kwargs):
     with pytest.raises(ValueError):

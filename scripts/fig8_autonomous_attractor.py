@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from fdprc.data import FeatureScaler, collect
-from fdprc.dynamics import compute_memory_capacity
+from fdprc.dynamics import compute_lyapunov_exponent, compute_memory_capacity
 from fdprc.readout import RidgeReadout, autonomous_predict
 from fdprc.reservoir import FDReservoir
 
@@ -79,13 +79,14 @@ def main():
     signal = (trajectory[:, 0] - mean) / scale
 
     fd = FDReservoir(n_qudits=16, d=4, gamma=0.35,
-                     spectral_radius=0.95, seed=7, multi_timescale=True)
+                     spectral_radius=0.95, seed=7, multi_timescale=True,
+                     complex_modes=True)
     esn = StandardESN(dim=fd.dim, seed=7)
     fd_prediction = fit_and_rollout(fd, signal, train_length, forecast_steps)
     esn_prediction = fit_and_rollout(esn, signal, train_length, forecast_steps)
     fd_capacity_reservoir = FDReservoir(n_qudits=16, d=4, gamma=0.35,
                                         spectral_radius=0.95, seed=7,
-                                        multi_timescale=True)
+                                        multi_timescale=True, complex_modes=True)
     esn_capacity_reservoir = StandardESN(dim=fd.dim, seed=7)
     fd_capacity = compute_memory_capacity(fd_capacity_reservoir, max_lag=40, n_samples=2600,
                                           washout=100, seed=11)
@@ -120,7 +121,7 @@ def main():
     linear = fig.add_subplot(2, 2, 3)
     lags = fd_capacity["lags"]
     linear.plot(lags, fd_capacity["linear"], color="#2563eb",
-                label=f"FD-PRC (sum={fd_capacity['linear_total']:.2f})")
+                label=f"FD-PRC complex modes (sum={fd_capacity['linear_total']:.2f})")
     linear.plot(lags, esn_capacity["linear"], color="#dc2626",
                 label=f"Matched ESN (sum={esn_capacity['linear_total']:.2f})")
     linear.set_title("Linear memory capacity")
@@ -131,7 +132,7 @@ def main():
 
     nonlinear = fig.add_subplot(2, 2, 4)
     nonlinear.plot(lags, fd_capacity["nonlinear"], color="#2563eb",
-                   label=f"FD-PRC (sum={fd_capacity['nonlinear_total']:.2f})")
+                   label=f"FD-PRC complex modes (sum={fd_capacity['nonlinear_total']:.2f})")
     nonlinear.plot(lags, esn_capacity["nonlinear"], color="#dc2626",
                    label=f"Matched ESN (sum={esn_capacity['nonlinear_total']:.2f})")
     nonlinear.set_title("Quadratic memory capacity")
@@ -154,6 +155,26 @@ def main():
           f"quadratic={fd_capacity['nonlinear_total']:.3f}")
     print(f"Matched ESN MC: linear={esn_capacity['linear_total']:.3f}, "
           f"quadratic={esn_capacity['nonlinear_total']:.3f}")
+    print("Memory and conditional Lyapunov by seed:")
+    for reservoir_seed, input_seed in ((7, 11), (42, 0), (123, 13)):
+        signal = np.random.default_rng(input_seed).standard_normal(1200)
+        for label, kwargs in (
+            ("legacy", {}),
+            ("multi-timescale", {"multi_timescale": True}),
+            ("complex modes", {"multi_timescale": True, "complex_modes": True}),
+        ):
+            reservoir = FDReservoir(n_qudits=16, d=4, gamma=0.35,
+                                    spectral_radius=0.95, seed=reservoir_seed,
+                                    **kwargs)
+            capacity = (fd_capacity if reservoir_seed == 7 and label == "complex modes"
+                        else compute_memory_capacity(reservoir, max_lag=40,
+                                                     n_samples=2600, washout=100,
+                                                     seed=input_seed))
+            exponent = compute_lyapunov_exponent(reservoir, signal, transient=200)
+            print(f"{reservoir_seed}/{input_seed} {label}: "
+                  f"linear={capacity['linear_total']:.3f} "
+                  f"quadratic={capacity['nonlinear_total']:.3f} "
+                  f"lyapunov={exponent:.3f}")
 
 
 if __name__ == "__main__":
