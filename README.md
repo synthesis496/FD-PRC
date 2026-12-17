@@ -3,7 +3,7 @@
 [![CI](https://github.com/synthesis496/FD-PRC/actions/workflows/test.yml/badge.svg)](https://github.com/synthesis496/FD-PRC/actions/workflows/test.yml)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24509031-blue)](https://doi.org/10.5281/zenodo.24509031)
 
-FD-PRC is a numerical reservoir-computing framework combining Fibonacci-inspired timing, dissipative dynamics, mirror folding and optional anomaly-gated healing. It simulates a reservoir; it does not interface with physical hardware.
+FD-PRC is a reservoir-computing framework combining Fibonacci-inspired timing, dissipative dynamics, mirror folding and optional anomaly-gated healing. Its original models are numerical simulations; an optional Qiskit example can also submit measured circuits to IBM Quantum hardware.
 
 ![Animated comparison of shock recovery with and without healing](docs/figures/healing_demo.gif)
 
@@ -16,12 +16,15 @@ The animation is one seeded Mackey–Glass example. Both models receive the same
 * **Memory:** On the Figure 8 seed, the opt-in complex-mode FD linear/quadratic capacities are 32.133/11.237, versus 2.623/0.923 for the previous multi-timescale mode and 9.724/3.480 for the ESN. FD has 64 complex components (128 real coordinates), versus 64 real ESN states; these are not equal real degrees of freedom.
 * **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.0926 for the FD prediction versus 0.1275 for the corrupted input. The innovation gate detects all four injected motion spikes with no additional normal-waveform triggers in this seed. The readout is trained on paired clean/noisy samples and then frozen; this is not a validated artifact detector.
 * **MIT-BIH ECG:** On one real record with simulated faults, FD + healing + a training-derived template prior achieves **0.0586 mV** held-out RMSE and **0.1720 mV** flatline RMSE, versus **0.0667/0.4638 mV** for the standard ESN. With both compiled, warm runtimes are **24.0 ms** versus **8.8 ms** for the ESN; compilation costs are additional. This hybrid uses supervised training templates unavailable to the ESN and is not clinically validated. See the [protocol and limitations](RESULTS.md#mit-bih-real-ecg-with-injected-faults).
+* **Quantum circuit simulation:** A four-qubit, 1,024-shot Mackey–Glass simulation yields held-out RMSE **0.4596** for ideal finite-shot circuits, **0.6048** with illustrative hardware noise, and **0.4902** with classical adaptive healing. This single-seed simulation is not an IBM hardware result or evidence of quantum advantage. See the [protocol](RESULTS.md#quantum-circuit-noise-simulation).
 
 ![Blind blackout forecast comparison](docs/figures/fig10_blind_blackout.svg)
 
 ![Synthetic nonclinical ECG denoising](docs/figures/fig11_ecg_application.svg)
 
 ![MIT-BIH real ECG with injected faults](docs/figures/fig12_mitbih_real_ecg.svg)
+
+![Quantum circuit finite-shot noise simulation](docs/figures/fig13_quantum_reservoir.svg)
 
 See [`RESULTS.md`](RESULTS.md) for protocols, per-seed scores, and limitations; the remaining figures are in [`docs/figures/`](docs/figures/). Benchmark feature scaling uses training rows only. FD and ESN zero-shot readouts use the same seeded random projection and training-target moment calibration.
 
@@ -57,6 +60,15 @@ streamlit run examples/streamlit_app.py
 
 Choose a signal, noise, shock and reservoir settings, then explore predictions, recovery errors and state trajectories.
 
+## Optional quantum reservoir
+
+```bash
+python -m pip install -e ".[quantum]"
+python examples/quantum_benchmark.py
+```
+
+`QuantumFDReservoir` uses a fresh 4–6 qubit circuit per sample, with a classical delay line, Fibonacci-scaled rotations, mirrored entanglement, reset and finite-shot Z/probability measurements. `HealingLayer` gates classical inputs and post-processes count-derived features; it does not correct hardware errors or reconstruct a quantum state. The default benchmark is a local Aer simulation. To submit **240 sequential jobs** to an IBM QPU, set `IBM_QUANTUM_TOKEN` in the environment and explicitly run `python examples/quantum_benchmark.py --ibm` (optionally `--backend BACKEND_NAME`). IBM access, queueing and usage charges depend on your account. The IBM path uses Runtime SamplerV2 and is not validated on a live QPU here.
+
 ## Repository Layout
 
 ```text
@@ -66,7 +78,8 @@ Choose a signal, noise, shock and reservoir settings, then explore predictions, 
 |-- examples/
 |   |-- streamlit_app.py Interactive demo
 |   |-- ecg_denoising.py Synthetic ECG example
-|   `-- mitbih_benchmark.py Real ECG with injected faults
+|   |-- mitbih_benchmark.py Real ECG with injected faults
+|   `-- quantum_benchmark.py Finite-shot quantum noise benchmark
 |-- docs/
 |   |-- ARCHITECTURE.md  Mathematical formulation and API notes
 |   `-- figures/         Generated figures and animation

@@ -100,3 +100,21 @@ At threshold 0.5 the input gate flags 67 test samples, 18 of which are injected 
 Run `python -m pip install -e ".[realdata,accelerated]"` and `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/mitbih_benchmark.py --offline --backend numba`; omit `--backend numba` for the NumPy/Python implementation. If WFDB or PhysioNet is unavailable, the script warns and uses the same 10,000 samples and annotations in `examples/mitbih_100_excerpt.npz` (SHA-256 `d07c673f02a2aaca51559463004628d91a8798aaebc99f757aa4a6d744f11f70`). This run used the offline excerpt; live retrieval was unavailable in the test environment.
 
 The excerpt contains information from the MIT-BIH Arrhythmia Database, made available under the [Open Data Commons Attribution License 1.0](https://physionet.org/content/mitdb/view-license/1.0.0/). It was extracted from record 100's waveform and annotations, obtained through a [public mirror](https://github.com/Bala93/ECG_ArrhythmiaDetection/tree/master/data/mitdb); the authoritative source is PhysioNet. Cite Moody GB and Mark RG, “The impact of the MIT-BIH Arrhythmia Database,” *IEEE Engineering in Medicine and Biology* 20(3), 45–50 (2001), [doi:10.13026/C2F305](https://doi.org/10.13026/C2F305), and Goldberger et al., “PhysioBank, PhysioToolkit, and PhysioNet,” *Circulation* 101, e215–e220 (2000), [doi:10.1161/01.CIR.101.23.e215](https://doi.org/10.1161/01.CIR.101.23.e215).
+
+## Quantum circuit noise simulation
+
+`examples/quantum_benchmark.py` uses four qubits and a fresh measured circuit per input. The classical input delay line supplies lags 0, 1, 2 and 3; `RY`/`RZ` input rotations and constant Fibonacci-scaled rotations precede mirrored and nearest-neighbor CNOTs, followed by reset and re-encoding on qubit 0. The output contains four measured Z expectations and 16 basis probabilities. The reset is a physical nonunitary channel, but **no quantum state persists between input steps**; this is a Fibonacci-inspired circuit feature map with classical memory, not a demonstration of an autonomous quantum reservoir.
+
+Each condition uses **1,024 finite shots per input**, including the noise-free-gate reference. The noisy Aer model composes 0.1% one-qubit and 1% two-qubit depolarizing errors with T1 = 100 µs, T2 = 80 µs thermal relaxation for 50 ns / 300 ns gates, plus symmetric 2% readout errors. These are illustrative parameters, not measured device calibration. Adaptive healing screens classical inputs and applies its state correction to square-root count frequencies before converting back to probabilities; it does **not** act on the QPU, recover coherence, perform quantum error correction, or reconstruct phase information.
+
+The target is the next sample of one simulated Mackey–Glass series, normalized using only the first 160 points. Sensor inputs have seeded Gaussian noise (SD 0.04), two held-out signed amplitude-4 spikes, and a five-sample zero flatline. A separate ridge readout and scaler per model fit features at indices 0–158 and clean targets 1–159 only; the 80 held-out predictions correspond to input indices 160–239 and targets 161–240. No test targets, fault masks, or future statistics are used in inference. The same deterministic input corruptions and simulator shot seeds are used across conditions.
+
+| Model | Held-out RMSE (training-normalized) |
+|---|---:|
+| Ideal finite-shot | 0.45964 |
+| Noisy | 0.60475 |
+| Noisy + classical adaptive healing | 0.49017 |
+
+In this single seeded simulation the healed input gate flags 2/2 injected spike samples and 3/5 flatline samples. Healing and no-healing receive identical raw inputs but encode different accepted inputs, so the comparison does not isolate a correction of quantum noise. It is not evidence of QPU performance, quantum advantage or general robustness.
+
+Reproduce with `python -m pip install -e ".[quantum]"` and `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/quantum_benchmark.py`. This run used Qiskit 2.6.3, Aer 0.18.4 and IBM Runtime 0.52.1. The optional `--ibm [--backend NAME]` path requires `IBM_QUANTUM_TOKEN`, uses Runtime SamplerV2 and submits one job per input (240 by default); it may incur queue delays or charges. The Runtime interface was exercised on a local fake backend, **not a live QPU**. Hardware errors, routing, execution time, and results may differ.

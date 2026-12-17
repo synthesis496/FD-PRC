@@ -35,6 +35,7 @@ dev = ["pytest>=7.4", "pillow>=10.0"]
 demo = ["streamlit>=1.30"]
 realdata = ["wfdb>=4.1.0"]
 accelerated = ["numba>=0.61"]
+quantum = ["qiskit>=1.4,<3", "qiskit-aer>=0.16,<1", "qiskit-ibm-runtime>=0.36,<1"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }
