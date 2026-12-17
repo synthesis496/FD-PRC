@@ -118,3 +118,21 @@ The target is the next sample of one simulated Mackey–Glass series, normalized
 In this single seeded simulation the healed input gate flags 2/2 injected spike samples and 3/5 flatline samples. Healing and no-healing receive identical raw inputs but encode different accepted inputs, so the comparison does not isolate a correction of quantum noise. It is not evidence of QPU performance, quantum advantage or general robustness.
 
 Reproduce with `python -m pip install -e ".[quantum]"` and `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/quantum_benchmark.py`. This run used Qiskit 2.6.3, Aer 0.18.4 and IBM Runtime 0.52.1. The optional `--ibm [--backend NAME]` path requires `IBM_QUANTUM_TOKEN`, uses Runtime SamplerV2 and submits one job per input (240 by default); it may incur queue delays or charges. The Runtime interface was exercised on a local fake backend, **not a live QPU**. Hardware errors, routing, execution time, and results may differ.
+
+## C99 edge export
+
+`examples/edge_c_benchmark.py` uses the bundled record 100 excerpt and the same corruption and 5,000/5,000 split described above. A fresh complex FD reservoir and adaptive, flatline-aware healer generate training features; a feature scaler and same-step ridge readout are fitted only on the first 5,000 paired samples. The exported model is then reset and streamed from the beginning. It uses the healer's local polynomial extrapolation, **not** the prior benchmark's external forecast or training-derived template bank. Its accuracy is consequently not interchangeable with that hybrid. No fault mask or held-out target is used in inference.
+
+On a shared AMD EPYC 9V74, GCC 13.3, `-std=c99 -O3 -march=native`, Python 3.12 and single-threaded BLAS/Numba, one run yielded:
+
+| Model | Held-out RMSE (mV) | Flatline RMSE (mV) | 10,000-sample inference (ms) |
+|---|---:|---:|---:|
+| C99 FD + local adaptive healing | 0.28635 | 0.45152 | 10.230 |
+| Numba ESN | 0.06674 | 0.46383 | 6.102 |
+| Python FD + local adaptive healing | 0.28635 | 0.45152 | 411.971 |
+
+C and ESN times are medians of seven warmed runs; Python is one run. All three are inference-only with fitted weights and a fresh state, including feature scaling and readout. C timing includes bulk ctypes transfer; Python includes creation of fresh copies. Training, data loading, compilation, JIT compilation and scoring are excluded. The earlier **8.8 ms** ESN result includes setup and training and is not directly comparable. This C engine does not beat either the measured ESN or the requested 8.8 ms; its local-healing held-out error is substantially worse than the ESN. Timings are host-specific and do not establish MCU performance.
+
+With float32-quantized inputs, maximum absolute C/Python output difference over all 10,000 samples was **2.92e-8**, below 1e-5. This is numerical equivalence, not a claim of bitwise identity. The generated `FDPRCState` was **1,344 bytes** (1.31 KiB); the host shared-library file was **27.88 KiB**, not an MCU firmware image. GCC `-fstack-usage` reported a bounded 3,008-byte `fdprc_step` frame and up to 256 bytes for its `normalize` helper on this host. The state alone is not total RAM: caller stack, math-library usage, startup, ABI and other application data are excluded. Constants and code use additional flash. A microcontroller build and target-specific RAM, binary size and timing have not been measured.
+
+The generated C source has no heap allocation and uses C99 plus `<math.h>`. It supports only fresh 32-component complex multi-timescale reservoirs with no limit-cycle feedback, positive nonempty input delays up to 256, a fresh adaptive healer, and fitted 46-feature scaler and scalar ridge readout. It fixes the Python step size at the `collect` default 0.1 and uses float I/O with double internal state. Unsupported configurations are rejected. Compile and test with your target's math library and compiler; `CRunner` is a host-only convenience. Reproduce the host comparison with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 python examples/edge_c_benchmark.py`; install the optional `accelerated` extra for the ESN comparison, and pass `--output-dir model` to retain the generated source and header.

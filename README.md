@@ -69,6 +69,29 @@ python examples/quantum_benchmark.py
 
 `QuantumFDReservoir` uses a fresh 4–6 qubit circuit per sample, with a classical delay line, Fibonacci-scaled rotations, mirrored entanglement, reset and finite-shot Z/probability measurements. `HealingLayer` gates classical inputs and post-processes count-derived features; it does not correct hardware errors or reconstruct a quantum state. The default benchmark is a local Aer simulation. To submit **240 sequential jobs** to an IBM QPU, set `IBM_QUANTUM_TOKEN` in the environment and explicitly run `python examples/quantum_benchmark.py --ibm` (optionally `--backend BACKEND_NAME`). IBM access, queueing and usage charges depend on your account. The IBM path uses Runtime SamplerV2 and is not validated on a live QPU here.
 
+## C99 streaming export
+
+The exporter targets a fresh, 32-component, complex multi-timescale `FDReservoir` without limit-cycle feedback, a fresh adaptive `HealingLayer`, and a fitted 46-feature `FeatureScaler` and scalar `RidgeReadout`. It uses the healer's local input extrapolation; externally supplied forecasts and the MIT-BIH template hybrid are **not** exported. Training and feature fitting must use training data only:
+
+```python
+from copy import deepcopy
+from fdprc import FDReservoir, HealingLayer, FeatureScaler, RidgeReadout, collect, export_to_c, CRunner
+
+# x_train and y_train are paired training samples; use float32 inputs at inference.
+fd = FDReservoir(multi_timescale=True, complex_modes=True)
+healer = HealingLayer(fd.psi, adaptive=True, flatline_window=3)
+features = collect(deepcopy(fd), x_train, heal=deepcopy(healer), standardize=False)
+scaler = FeatureScaler().fit(features)
+readout = RidgeReadout().fit(scaler.transform(features), y_train)
+export_to_c(fd, healer, scaler, readout, "model")
+runner = CRunner("model")  # host GCC/Clang; compile cost is separate
+prediction = runner.step(0.1)
+```
+
+For embedded use, compile `model/fdprc_model.c` with a C99 compiler and its math library, allocate `FDPRCState`, call `fdprc_init(&state)` once and `fdprc_step(&state, sample)` per sample. The generated engine does not allocate memory; it returns NaN for nonfinite inputs or invalid healed states. Input/output are `float`, while state and arithmetic use `double`; actual speed, RAM including stack, math-library behavior and flash use must be measured on the target.
+
+On one host, the ECG export used **1,344 bytes of state** and **10.230 ms** per 10,000 samples versus **6.102 ms** for the warmed Numba ESN. It did **not** meet the requested speed advantage, and is not the more accurate template hybrid. See [measurements and limitations](RESULTS.md#c99-edge-export).
+
 ## Repository Layout
 
 ```text
@@ -79,6 +102,7 @@ python examples/quantum_benchmark.py
 |   |-- streamlit_app.py Interactive demo
 |   |-- ecg_denoising.py Synthetic ECG example
 |   |-- mitbih_benchmark.py Real ECG with injected faults
+|   |-- edge_c_benchmark.py C99 ECG export and host timings
 |   `-- quantum_benchmark.py Finite-shot quantum noise benchmark
 |-- docs/
 |   |-- ARCHITECTURE.md  Mathematical formulation and API notes
@@ -97,6 +121,7 @@ python -m pip install -e ".[realdata]"
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/mitbih_benchmark.py
 python -m pip install -e ".[accelerated]"
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python examples/mitbih_benchmark.py --offline --backend numba
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 python examples/edge_c_benchmark.py
 python scripts/benchmark_blueprint.py
 python scripts/verify_physics.py
 python -m pytest -q
