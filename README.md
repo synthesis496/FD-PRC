@@ -195,7 +195,7 @@ The MIT-BIH example fetches record 100 from PhysioNet using WFDB, or falls back 
 @software{bunloed_fdprc,
   author = {Bunloed, Chutiphong},
   title = {Fibonacci-Dissipative Physical Reservoir Computing (FD-PRC)},
-  version = {v3.0.0},
+  version = {v3.1.0},
   doi = {10.5281/zenodo.24509031},
   url = {https://doi.org/10.5281/zenodo.24509031},
   orcid = {https://orcid.org/0009-0003-4295-7521}
