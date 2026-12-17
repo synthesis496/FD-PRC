@@ -1,10 +1,12 @@
 """Finite-shot, Qiskit-backed Fibonacci-inspired quantum feature reservoir.
 
-Each measurement starts a fresh circuit; temporal memory is a classical input
-delay line, not a quantum state retained between jobs.
+By default each input uses a fresh circuit and a classical input delay line.
+The optional persistent mode keeps unmeasured memory qubits within one
+time-ordered dynamic circuit, not between separate jobs.
 """
 
 import os
+from copy import deepcopy
 
 import numpy as np
 
@@ -59,16 +61,26 @@ class QuantumFDReservoir:
     for an illustrative Aer noise model, or supply an IBM backend. Healing is
     classical: it gates the input and contracts square-root count frequencies;
     it is not quantum error correction or an estimate of the quantum state.
+    ``persistent_memory`` measures and resets readout qubits between input
+    steps within one circuit while leaving the other qubits unmeasured.
+    Persistent streams must be supplied in one call to ``process``; quantum
+    state cannot be retained across jobs.
     """
 
     def __init__(self, n_qubits=4, shots=1024, noisy=False, backend=None,
-                 healing=False, seed=42):
+                 healing=False, seed=42, persistent_memory=False, n_readout_qubits=None):
         if isinstance(n_qubits, bool) or not isinstance(n_qubits, int) or not 4 <= n_qubits <= 6:
             raise ValueError("n_qubits must be an integer in [4, 6]")
         if isinstance(shots, bool) or not isinstance(shots, int) or shots < 1:
             raise ValueError("shots must be a positive integer")
-        if not isinstance(noisy, bool) or not isinstance(healing, bool):
-            raise ValueError("noisy and healing must be booleans")
+        if not all(isinstance(value, bool) for value in (noisy, healing, persistent_memory)):
+            raise ValueError("noisy, healing and persistent_memory must be booleans")
+        if n_readout_qubits is None:
+            n_readout_qubits = n_qubits // 2 if persistent_memory else n_qubits
+        if (isinstance(n_readout_qubits, bool) or not isinstance(n_readout_qubits, int)
+                or not 1 <= n_readout_qubits <= n_qubits
+                or (persistent_memory and n_readout_qubits == n_qubits)):
+            raise ValueError("n_readout_qubits must leave at least one memory qubit in persistent mode")
         if backend is not None and noisy:
             raise ValueError("noisy applies only to the local simulator")
         try:
@@ -78,6 +90,8 @@ class QuantumFDReservoir:
             raise ImportError("Install fdprc[quantum] for the quantum reservoir") from exc
 
         self.n_qubits, self.shots, self.seed = n_qubits, shots, seed
+        self.n_readout_qubits = n_readout_qubits
+        self.persistent_memory = persistent_memory
         self._local = backend is None
         if self._local:
             try:
@@ -90,19 +104,12 @@ class QuantumFDReservoir:
             raise ValueError("backend does not have enough qubits")
         self.backend = backend
         self.parameters = ParameterVector("input", n_qubits)
-        circuit = QuantumCircuit(n_qubits, n_qubits)
-        fib = (1, 1, 2, 3, 5, 8)
-        for qubit in range(n_qubits):
-            circuit.ry(self.parameters[qubit], qubit)
-            circuit.rz(self.parameters[qubit] / fib[qubit], qubit)
-            circuit.ry(np.pi / (2 * fib[qubit]), qubit)
-        for qubit in range(n_qubits // 2):
-            circuit.cx(qubit, n_qubits - 1 - qubit)
-        for qubit in range(n_qubits - 1):
-            circuit.cx(qubit, qubit + 1)
-        circuit.reset(0)
-        circuit.ry(self.parameters[0] / 2, 0)
-        circuit.measure(range(n_qubits), range(n_qubits))
+        circuit = QuantumCircuit(n_qubits, n_readout_qubits)
+        self._append_layer(circuit, self.parameters)
+        if n_readout_qubits == n_qubits:
+            circuit.reset(0)
+            circuit.ry(self.parameters[0] / 2, 0)
+        circuit.measure(range(n_readout_qubits), range(n_readout_qubits))
         self.circuit = circuit
         self._compiled = transpile(circuit, backend, optimization_level=1,
                                    seed_transpiler=seed)
@@ -110,17 +117,50 @@ class QuantumFDReservoir:
         if not self._local:
             from qiskit_ibm_runtime import SamplerV2
             self._sampler = SamplerV2(mode=backend)
-        self.healing = (HealingLayer(np.ones(2**n_qubits), adaptive=True,
+        self.healing = (HealingLayer(np.ones(2**n_readout_qubits), adaptive=True,
                                      warmup=20, flatline_window=3)
                         if healing else None)
         self.history = []
         self.counts_history = []
 
-    def step(self, value):
-        """Return measured Z expectations and basis probabilities for one input."""
-        value = float(value)
-        if not np.isfinite(value):
-            raise ValueError("input must be finite")
+    def _append_layer(self, circuit, angles):
+        fib = (1, 1, 2, 3, 5, 8)
+        for qubit in range(self.n_qubits):
+            circuit.ry(angles[qubit], qubit)
+            circuit.rz(angles[qubit] / fib[qubit], qubit)
+            circuit.ry(np.pi / (2 * fib[qubit]), qubit)
+        for qubit in range(self.n_qubits // 2):
+            circuit.cx(qubit, self.n_qubits - 1 - qubit)
+        for qubit in range(self.n_qubits - 1):
+            circuit.cx(qubit, qubit + 1)
+        if self.n_readout_qubits < self.n_qubits:
+            for qubit in range(self.n_readout_qubits):
+                memory = self.n_readout_qubits + qubit % (self.n_qubits - self.n_readout_qubits)
+                circuit.cx(memory, qubit)
+
+    def _angles(self, history):
+        index = len(history) - 1
+        delays = (0, 1, 2, 3, 5, 8)
+        return [np.pi * np.tanh(history[index - lag]) if index >= lag else 0.0
+                for lag in delays[:self.n_qubits]]
+
+    def _prepare_batch(self, values):
+        """Pre-screen inputs independently of the count-based state correction."""
+        healer = deepcopy(self.healing)
+        history = self.history.copy()
+        angles = []
+        for value in values:
+            index = len(history)
+            if healer:
+                prediction = history[-1] if history else value
+                accepted = healer.prepare_input(value, index, prediction)
+            else:
+                accepted = value
+            history.append(accepted)
+            angles.append(self._angles(history))
+        return angles
+
+    def _features(self, value, counts):
         index = len(self.history)
         if self.healing:
             prediction = self.history[-1] if self.history else value
@@ -128,17 +168,7 @@ class QuantumFDReservoir:
         else:
             accepted = value
         self.history.append(accepted)
-        delays = (0, 1, 2, 3, 5, 8)
-        angles = [np.pi * np.tanh(self.history[index - lag])
-                  if index >= lag else 0.0 for lag in delays[:self.n_qubits]]
-        bound = self._compiled.assign_parameters(dict(zip(self.parameters, angles)))
-        if self._local:
-            counts = self.backend.run(bound, shots=self.shots,
-                                      seed_simulator=self.seed + index).result().get_counts()
-        else:
-            result = self._sampler.run([bound], shots=self.shots).result()
-            counts = result[0].data.c.get_counts()
-        probabilities = np.zeros(2**self.n_qubits)
+        probabilities = np.zeros(2**self.n_readout_qubits)
         for bitstring, count in counts.items():
             probabilities[int(bitstring.replace(" ", ""), 2)] += count
         total = probabilities.sum()
@@ -153,6 +183,78 @@ class QuantumFDReservoir:
         states = np.arange(len(probabilities))
         expectations = np.asarray([
             probabilities @ (1.0 - 2.0 * ((states >> bit) & 1))
-            for bit in range(self.n_qubits)
+            for bit in range(self.n_readout_qubits)
         ])
         return np.concatenate((expectations, probabilities))
+
+    def step(self, value):
+        """Return one fresh-circuit feature row; persistent streams use ``process``."""
+        if self.persistent_memory:
+            raise ValueError("persistent memory requires one complete stream via process")
+        value = float(value)
+        if not np.isfinite(value):
+            raise ValueError("input must be finite")
+        angles = self._prepare_batch([value])[0]
+        bound = self._compiled.assign_parameters(dict(zip(self.parameters, angles)))
+        if self._local:
+            counts = self.backend.run(bound, shots=self.shots,
+                                      seed_simulator=self.seed + len(self.history)).result().get_counts()
+        else:
+            counts = self._sampler.run([bound], shots=self.shots).result()[0].data.c.get_counts()
+        return self._features(value, counts)
+
+    def process(self, values):
+        """Process a stream; IBM fresh circuits are submitted in one SamplerV2 job."""
+        values = np.asarray(values, dtype=float)
+        if values.ndim != 1 or not np.isfinite(values).all():
+            raise ValueError("inputs must be a finite one-dimensional sequence")
+        if not len(values):
+            return np.empty((0, self.n_readout_qubits + 2**self.n_readout_qubits))
+        if self.persistent_memory and self.history:
+            raise ValueError("persistent memory cannot continue across jobs; create a fresh reservoir")
+        if self._local and not self.persistent_memory:
+            return np.asarray([self.step(value) for value in values])
+        angles = self._prepare_batch(values)
+        if self.persistent_memory:
+            counts_by_step = self._persistent_counts(angles)
+        else:
+            circuits = [self._compiled.assign_parameters(dict(zip(self.parameters, row)))
+                        for row in angles]
+            result = self._sampler.run(circuits, shots=self.shots).result()
+            counts_by_step = [item.data.c.get_counts() for item in result]
+        if len(counts_by_step) != len(values):
+            raise ValueError("backend returned an unexpected number of circuit results")
+        return np.asarray([self._features(value, counts)
+                           for value, counts in zip(values, counts_by_step, strict=True)])
+
+    def _persistent_circuit(self, angles):
+        from qiskit import QuantumCircuit
+        width = self.n_readout_qubits
+        circuit = QuantumCircuit(self.n_qubits, len(angles) * width)
+        for index, row in enumerate(angles):
+            if index:
+                circuit.reset(range(width))
+            self._append_layer(circuit, row)
+            circuit.measure(range(width), range(index * width, (index + 1) * width))
+        return circuit
+
+    def _persistent_counts(self, angles):
+        from qiskit import transpile
+
+        width = self.n_readout_qubits
+        circuit = self._persistent_circuit(angles)
+        bound = transpile(circuit, self.backend, optimization_level=1,
+                          seed_transpiler=self.seed)
+        if self._local:
+            counts = self.backend.run(bound, shots=self.shots,
+                                      seed_simulator=self.seed).result().get_counts()
+        else:
+            counts = self._sampler.run([bound], shots=self.shots).result()[0].data.c.get_counts()
+        mask = (1 << width) - 1
+        marginals = [{} for _ in angles]
+        for bitstring, count in counts.items():
+            bits = int(bitstring.replace(" ", ""), 2)
+            for index, marginal in enumerate(marginals):
+                key = format((bits >> (index * width)) & mask, f"0{width}b")
+                marginal[key] = marginal.get(key, 0) + count
+        return marginals

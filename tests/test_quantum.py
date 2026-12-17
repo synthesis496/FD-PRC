@@ -77,6 +77,115 @@ def test_ibm_runtime_sampler_local_fake_backend():
     assert features.shape == (20,)
     assert np.isfinite(features).all()
     assert features[4:].sum() == pytest.approx(1.0)
+    batched = reservoir.process([0.1, 0.3])
+    assert batched.shape == (2, 20)
+    persistent = QuantumFDReservoir(backend=FakeManilaV2(), shots=1024, persistent_memory=True)
+    assert persistent.process([0.1, 0.3]).shape == (2, 6)
+
+
+def test_ibm_stream_submits_one_job_and_replays_healing_in_order():
+    class Sampler:
+        def __init__(self):
+            self.calls = []
+            self.circuits = []
+
+        def run(self, circuits, shots):
+            self.calls.append(len(circuits))
+            self.circuits.extend(circuits)
+            items = [SimpleNamespace(data=SimpleNamespace(
+                c=SimpleNamespace(get_counts=lambda: {"0000": shots}))) for _ in circuits]
+            return SimpleNamespace(result=lambda: items)
+
+    values = np.r_[np.full(30, 0.1), 4.0, np.zeros(5), 0.1]
+    batched = QuantumFDReservoir(shots=128, healing=True)
+    batched._local = False
+    batched._sampler = Sampler()
+    actual = batched.process(values)
+    sequential = QuantumFDReservoir(shots=128, healing=True)
+    sequential._local = False
+    sequential._sampler = Sampler()
+    expected = np.asarray([sequential.step(value) for value in values])
+    assert batched._sampler.calls == [len(values)]
+    assert sequential._sampler.calls == [1] * len(values)
+    assert batched._sampler.circuits == sequential._sampler.circuits
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(batched.history, sequential.history)
+    np.testing.assert_array_equal(batched.healing.input_gate_history,
+                                  sequential.healing.input_gate_history)
+
+
+def test_persistent_circuit_measures_only_readout_and_retains_memory():
+    from qiskit import QuantumCircuit
+    from qiskit_aer import AerSimulator
+    from qiskit.quantum_info import partial_trace
+
+    reservoir = QuantumFDReservoir(shots=8192, persistent_memory=True, seed=3)
+    circuit = reservoir._persistent_circuit([[0.3] * 4] * 2)
+    for instruction in circuit.data:
+        if instruction.operation.name in ("measure", "reset"):
+            assert all(circuit.find_bit(qubit).index < 2 for qubit in instruction.qubits)
+    assert circuit.count_ops()["measure"] == 4
+    assert circuit.count_ops()["reset"] == 2
+    plus = QuantumCircuit(4, 4)
+    plus.h(2)
+    plus.compose(circuit, inplace=True)
+    minus = QuantumCircuit(4, 4)
+    minus.h(2)
+    minus.z(2)
+    minus.compose(circuit, inplace=True)
+    simulator = AerSimulator()
+    plus_counts = simulator.run(plus, shots=8192, seed_simulator=3).result().get_counts()
+    minus_counts = simulator.run(minus, shots=8192, seed_simulator=3).result().get_counts()
+    last_plus = sum(count for bits, count in plus_counts.items() if int(bits, 2) & 4)
+    last_minus = sum(count for bits, count in minus_counts.items() if int(bits, 2) & 4)
+    assert abs(last_plus - last_minus) > 200
+    first_step = reservoir._persistent_circuit([[0.3] * 4])
+    first_step.save_density_matrix()
+    density = AerSimulator(method="density_matrix").run(
+        first_step, shots=512, seed_simulator=3).result().data(0)["density_matrix"]
+    memory = np.asarray(partial_trace(density, [0, 1]))
+    assert np.max(np.abs(memory - np.diag(np.diag(memory)))) > 0.01
+    result = reservoir.process([0.0, 0.1, 0.2])
+    assert result.shape == (3, 6)
+    np.testing.assert_allclose(result[:, 2:].sum(axis=1), 1.0)
+    with pytest.raises(ValueError, match="across jobs"):
+        reservoir.process([0.3])
+    with pytest.raises(ValueError, match="complete stream"):
+        reservoir.step(0.3)
+
+
+def test_persistent_circuit_prefix_does_not_depend_on_future_inputs():
+    reservoir = QuantumFDReservoir(shots=128, persistent_memory=True, healing=True)
+    original = np.r_[np.linspace(0, 0.3, 30), np.ones(10)]
+    changed = original.copy()
+    changed[30:] += 10
+    first = reservoir._persistent_circuit(reservoir._prepare_batch(original))
+    second = reservoir._persistent_circuit(reservoir._prepare_batch(changed))
+    prefix_size = len(reservoir._persistent_circuit(reservoir._prepare_batch(original[:30])).data)
+    for a, b in zip(first.data[:prefix_size], second.data[:prefix_size], strict=True):
+        assert a.operation == b.operation
+        assert [first.find_bit(q).index for q in a.qubits] == [second.find_bit(q).index for q in b.qubits]
+        assert [first.find_bit(c).index for c in a.clbits] == [second.find_bit(c).index for c in b.clbits]
+
+
+def test_persistent_sampler_extracts_each_mid_circuit_marginal():
+    class Sampler:
+        def __init__(self):
+            self.calls = []
+
+        def run(self, circuits, shots):
+            self.calls.append(len(circuits))
+            item = SimpleNamespace(data=SimpleNamespace(
+                c=SimpleNamespace(get_counts=lambda: {"1001": shots})))
+            return SimpleNamespace(result=lambda: [item])
+
+    reservoir = QuantumFDReservoir(shots=128, persistent_memory=True)
+    reservoir._local = False
+    reservoir._sampler = Sampler()
+    features = reservoir.process([0.1, 0.2])
+    assert reservoir._sampler.calls == [1]
+    np.testing.assert_array_equal(features[:, 2:], [[0, 1, 0, 0], [0, 0, 1, 0]])
+    np.testing.assert_array_equal(features[:, :2], [[-1, 1], [1, -1]])
 
 
 def test_ibm_token_is_required_and_passed_without_persistence(monkeypatch):
@@ -105,6 +214,8 @@ def test_ibm_token_is_required_and_passed_without_persistence(monkeypatch):
 @pytest.mark.parametrize("kwargs", [
     {"n_qubits": 3}, {"n_qubits": 7}, {"n_qubits": True}, {"shots": 0},
     {"noisy": "yes"}, {"healing": 1},
+    {"persistent_memory": 1}, {"persistent_memory": True, "n_readout_qubits": 4},
+    {"n_readout_qubits": 0},
 ])
 def test_invalid_configuration(kwargs):
     with pytest.raises(ValueError):
@@ -114,7 +225,9 @@ def test_invalid_configuration(kwargs):
 def test_benchmark_smoke_and_no_test_target_or_future_input_leakage(monkeypatch, tmp_path):
     original = benchmark.make_stream(100, 60)
     result = benchmark.benchmark(samples=100, train_len=60, shots=1024)
-    assert set(result["metrics"]) == {"Ideal finite-shot", "Noisy", "Noisy + healing"}
+    assert set(result["metrics"]) == {"Ideal finite-shot", "Noisy", "Noisy + healing",
+                                       "Noisy fresh 2-readout", "Noisy persistent",
+                                       "Noisy persistent + healing"}
     assert all(np.isfinite(value) for value in result["metrics"].values())
     assert result["gates"]["Noisy + healing"][original[2]].all()
     fig = tmp_path / "quantum.svg"
@@ -136,4 +249,5 @@ def test_benchmark_smoke_and_no_test_target_or_future_input_leakage(monkeypatch,
                         lambda *args: (clean, altered_input, spikes, dropout))
     changed = benchmark.benchmark(samples=100, train_len=60, shots=1024)
     for name in result["features"]:
-        np.testing.assert_array_equal(result["features"][name][:85], changed["features"][name][:85])
+        if "persistent" not in name:
+            np.testing.assert_array_equal(result["features"][name][:85], changed["features"][name][:85])

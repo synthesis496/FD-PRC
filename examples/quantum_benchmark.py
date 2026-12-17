@@ -43,6 +43,9 @@ def benchmark(samples=240, train_len=160, shots=1024, seed=42, qpu=None):
         ("Ideal finite-shot", dict(noisy=False, healing=False)),
         ("Noisy", dict(noisy=True, healing=False)),
         ("Noisy + healing", dict(noisy=True, healing=True)),
+        ("Noisy fresh 2-readout", dict(noisy=True, n_readout_qubits=2)),
+        ("Noisy persistent", dict(noisy=True, persistent_memory=True)),
+        ("Noisy persistent + healing", dict(noisy=True, healing=True, persistent_memory=True)),
     ]
     if qpu is not None:
         models.append(("IBM QPU + healing", dict(backend=qpu, healing=True)))
@@ -50,7 +53,7 @@ def benchmark(samples=240, train_len=160, shots=1024, seed=42, qpu=None):
     for name, options in models:
         start = perf_counter()
         reservoir = QuantumFDReservoir(shots=shots, seed=seed, **options)
-        raw = np.asarray([reservoir.step(value) for value in observed])
+        raw = reservoir.process(observed)
         scaler = FeatureScaler().fit(raw[:train_len - 1])
         scaled = scaler.transform(raw)
         readout = RidgeReadout(alpha=1.0).fit(scaled[:train_len - 1], clean[1:train_len])
@@ -71,7 +74,9 @@ def save_figure(result, path):
     split = result["train_len"]
     steps = np.arange(split, len(result["observed"]))
     colors = {"Ideal finite-shot": "#2563eb", "Noisy": "#a65a25",
-              "Noisy + healing": "#047857", "IBM QPU + healing": "#8b5cf6"}
+              "Noisy + healing": "#047857", "IBM QPU + healing": "#8b5cf6",
+              "Noisy fresh 2-readout": "#f59e0b", "Noisy persistent": "#be185d",
+              "Noisy persistent + healing": "#0e7490"}
     fig, axes = plt.subplots(2, 1, figsize=(10, 7), constrained_layout=True)
     axes[0].plot(steps, result["clean"][1:][split:], color="#111827", lw=1.5,
                  label="Clean next-step target")
@@ -89,7 +94,7 @@ def save_figure(result, path):
     axes[1].barh(names[::-1], [result["metrics"][name] for name in names[::-1]],
                  color=[colors[name] for name in names[::-1]])
     axes[1].set(xlabel="Held-out RMSE (training-normalized units)",
-                title=f"4-qubit circuit, {result['shots']} shots per input")
+                title=f"4-qubit circuits, {result['shots']} shots")
     axes[1].grid(axis="x", alpha=0.2)
     fig.suptitle("Quantum reservoir simulation: finite shots and illustrative noise")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,14 +109,14 @@ def main():
     parser.add_argument("--samples", type=int, default=240)
     parser.add_argument("--train-len", type=int, default=160)
     parser.add_argument("--ibm", action="store_true",
-                        help="also submit one job per input to a live IBM QPU")
+                        help="also submit all fresh input circuits in one SamplerV2 job to an IBM QPU")
     parser.add_argument("--backend", help="IBM backend name (requires --ibm)")
     args = parser.parse_args()
     if args.backend and not args.ibm:
         parser.error("--backend requires --ibm")
     backend = ibm_backend(args.backend) if args.ibm else None
     if backend is not None:
-        print(f"IBM backend: {backend.name}; submitting {args.samples} sequential jobs")
+        print(f"IBM backend: {backend.name}; submitting {args.samples} circuits in one job")
     result = benchmark(args.samples, args.train_len, args.shots, qpu=backend)
     print(f"4 qubits, {args.shots} shots, {args.train_len} train / "
           f"{args.samples - args.train_len} test input steps")
