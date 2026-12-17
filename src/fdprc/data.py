@@ -109,7 +109,7 @@ def _apply_ufold_mirror_compression(states, target_dim=32):
 
 
 def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
-            standardize=True):
+            standardize=True, input_predictions=None):
     """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
 
     Produces a tight 46-dimensional feature representation:
@@ -128,6 +128,8 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     With adaptive healing, detected input anomalies are replaced by the last
     accepted input in both the reservoir conditioner and explicit delay terms.
     No input anomalies are detected during the healing warmup.
+    Optional ``input_predictions`` supplies the causal one-step-ahead forecast
+    for each sample; without it, the healer extrapolates recent accepted inputs.
     """
     if scaler is not None and train_len is not None:
         raise ValueError("pass either scaler or train_len, not both")
@@ -138,11 +140,21 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
         raise ValueError("u_series must be a finite one-dimensional sequence")
     if inputs.size == 0:
         return np.empty((0, 0), dtype=float)
+    if input_predictions is not None:
+        input_predictions = np.asarray(input_predictions, dtype=float)
+        if (input_predictions.shape != inputs.shape
+                or not np.isfinite(input_predictions).all()):
+            raise ValueError("input_predictions must match u_series and be finite")
 
     states = []
     accepted_inputs = np.empty_like(inputs)
     for i, u in enumerate(inputs):
-        states.append(fd.step(float(u), i, heal=heal))
+        if input_predictions is None:
+            state = fd.step(float(u), i, heal=heal)
+        else:
+            state = fd.step(float(u), i, heal=heal,
+                            input_prediction=float(input_predictions[i]))
+        states.append(state)
         accepted = getattr(fd, "last_input_value", None)
         accepted_inputs[i] = u if accepted is None else accepted
     states = np.asarray(states, dtype=float)

@@ -11,10 +11,10 @@ The animation is one seeded Mackey–Glass example. Both models receive the same
 
 ## Benchmark highlights
 
-* **Blind blackout:** Over five seeded 25-step known outages, mean blackout NRMSE ± population SD is **0.730 ± 0.519** with adaptive healing, **0.968 ± 0.530** without healing, and **1.003 ± 0.417** for a standard ESN. The input gate detects all 15 injected impulses. No targets or measurements are supplied during the outage; feedback is autonomous and healing is paused.
-* **Shock recovery:** In Figure 3, the input gate detects a +15 impulse; first-20-step MAE is 0.0924 with adaptive healing versus 0.1234 without it. This is one simulated sequence.
+* **Blind blackout:** Over five seeded 25-step known outages, mean blackout NRMSE ± population SD is **0.728 ± 0.520** with adaptive healing, **0.968 ± 0.530** without healing, and **1.003 ± 0.417** for a standard ESN. The input gate detects all 15 injected impulses. No targets or measurements are supplied during the outage; feedback is autonomous and healing is paused.
+* **Shock recovery:** In Figure 3, the input gate detects a +15 impulse; first-20-step MAE is 0.0995 with adaptive healing versus 0.1234 without it. This is one simulated sequence.
 * **Memory:** On the Figure 8 seed, opt-in multi-timescale FD linear/quadratic capacities are 2.623/0.923, versus 0.047/0.067 for legacy FD and 9.724/3.480 for the ESN. Equal component counts do not imply equal real degrees of freedom: FD states are complex.
-* **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.1016 for the FD prediction versus 0.1275 for the corrupted input. The readout is trained on paired clean/noisy samples and then frozen. The gate threshold is tuned for this illustration and can also flag normal waveform excursions; it is not a validated artifact detector.
+* **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.0926 for the FD prediction versus 0.1275 for the corrupted input. The innovation gate detects all four injected motion spikes with no additional normal-waveform triggers in this seed. The readout is trained on paired clean/noisy samples and then frozen; this is not a validated artifact detector.
 
 ![Blind blackout forecast comparison](docs/figures/fig10_blind_blackout.svg)
 

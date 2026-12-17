@@ -6,15 +6,15 @@ class HealingLayer:
     """Static reference contraction or opt-in anomaly-gated state tracking.
 
     Adaptive mode accepts a warmup of states, then tracks inliers with a
-    Fibonacci-weighted exponential state and input statistics. State or input
-    excursions beyond their thresholds trigger contraction toward the learned
-    state reference and are excluded from the respective statistics. Detected
-    input outliers are replaced by the last accepted input for delay features
+    Fibonacci-weighted exponential state and input-innovation statistics.
+    State excursions trigger contraction toward the learned state reference;
+    input innovations are soft-gated against a robust EMA baseline. Detected
+    inputs are blended toward their prediction before entering delay features
     and the reservoir's input conditioner.
     """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
-                 warmup=30):
+                 warmup=30, alpha=0.02, k=10.0):
         if not isinstance(adaptive, (bool, np.bool_)):
             raise ValueError("adaptive must be a boolean")
         if not np.isfinite(gamma_heal) or gamma_heal < 0:
@@ -23,6 +23,10 @@ class HealingLayer:
             raise ValueError("anomaly_threshold must be finite and positive")
         if not isinstance(warmup, (int, np.integer)) or warmup < 2:
             raise ValueError("warmup must be an integer of at least 2")
+        if not np.isfinite(alpha) or not 0 < alpha <= 1:
+            raise ValueError("alpha must be finite and in (0, 1]")
+        if not np.isfinite(k) or k <= 0:
+            raise ValueError("k must be finite and positive")
         self.reference = np.array(initial_psi, dtype=complex, copy=True)
         self.reference /= np.linalg.norm(self.reference) + 1e-12
         self.gamma_heal = gamma_heal
@@ -33,6 +37,8 @@ class HealingLayer:
         self.adaptive = bool(adaptive)
         self.anomaly_threshold = float(anomaly_threshold)
         self.warmup = int(warmup)
+        self.alpha = float(alpha)
+        self.k = float(k)
         self.psi_ref = self.reference.copy()
         self._innovation_mean = 0.0
         self._innovation_var = 0.0
@@ -44,28 +50,63 @@ class HealingLayer:
         self.input_anomaly_count = 0
         self.last_input_value = None
         self._pending_input = None
+        self._accepted_inputs = []
+        self.last_input_prediction = None
+        self.last_input_innovation = 0.0
+        self.last_input_gate = 0.0
+        self.input_gate_history = []
 
     def _weight(self, count, t_idx):
         return (1.0 / count if count <= self.warmup
                 else 0.05 * (0.5 + 0.5 * self._fib_time(t_idx) / PHI))
 
-    def _input_excess(self, value, t_idx):
+    def _predict_input(self):
+        if not self._accepted_inputs:
+            return 0.0
+        history = np.asarray(self._accepted_inputs[-3:], dtype=float)
+        if history.size == 1:
+            return float(history[-1])
+        degree = min(2, history.size - 1)
+        x = np.arange(history.size, dtype=float)
+        coefficients = np.polyfit(x, history, degree)
+        return float(np.polyval(coefficients, history.size))
+
+    @staticmethod
+    def _sigmoid(value):
+        return float(1.0 / (1.0 + np.exp(-np.clip(value, -60.0, 60.0))))
+
+    def _input_excess(self, value, t_idx, prediction=None):
         value = float(value)
         if not np.isfinite(value):
             raise ValueError("input must be finite")
+        if prediction is None:
+            prediction = self._predict_input()
+        prediction = float(prediction)
+        if not np.isfinite(prediction):
+            raise ValueError("input prediction must be finite")
+        self.last_input_prediction = prediction
+        innovation = abs(value - prediction)
+        self.last_input_innovation = innovation
         scale = max(np.sqrt(max(self._input_var, 0.0)), 0.02)
-        deviation = abs(value - self._input_mean)
-        excess = max(0.0, deviation / scale - self.anomaly_threshold)
-        self.last_input_anomaly = self._input_observations >= self.warmup and excess > 0
+        threshold = self._input_mean + self.k * scale
+        self.last_input_gate = (
+            self._sigmoid((innovation - threshold) / scale)
+            if self._input_observations >= self.warmup else 0.0
+        )
+        self.last_input_anomaly = self.last_input_gate >= 0.5
         if self.last_input_anomaly:
             self.input_anomaly_count += 1
-            return excess
-        self._input_observations += 1
-        weight = self._weight(self._input_observations, t_idx)
-        delta = value - self._input_mean
-        self._input_mean += weight * delta
-        self._input_var = (1.0 - weight) * (self._input_var + weight * delta * delta)
-        return 0.0
+        else:
+            # Winsorize accepted innovations so periodic peaks cannot inflate
+            # the baseline and make later anomalies harder to detect.
+            bounded = min(innovation, self._input_mean + 3.0 * scale)
+            delta = bounded - self._input_mean
+            self._input_mean += self.alpha * delta
+            self._input_var = (1.0 - self.alpha) * (
+                self._input_var + self.alpha * delta * delta
+            )
+            self._input_observations += 1
+        return self.last_input_gate
 
     def _apply_adaptive(self, psi, t_idx, input_excess=0.0):
         """Track accepted states; outliers do not contaminate the statistics."""
@@ -94,7 +135,7 @@ class HealingLayer:
         self.psi_ref += weight * (psi - self.psi_ref)
         return psi
 
-    def prepare_input(self, value, t_idx):
+    def prepare_input(self, value, t_idx, prediction=None):
         """Screen one input before it enters any delay line."""
         value = float(value)
         if not np.isfinite(value):
@@ -102,10 +143,14 @@ class HealingLayer:
         if not self.adaptive:
             self.last_input_value = value
             return value
-        excess = self._input_excess(value, t_idx)
-        if not self.last_input_anomaly:
-            self.last_input_value = value
-        self._pending_input = (t_idx, value, excess)
+        gate = self._input_excess(value, t_idx, prediction)
+        self.input_gate_history.append(gate)
+        predicted = self.last_input_prediction
+        accepted = value * (1.0 - gate) + predicted * gate
+        self.last_input_value = accepted
+        if gate < 0.5:
+            self._accepted_inputs.append(value)
+        self._pending_input = (t_idx, value, gate)
         return self.last_input_value
 
     def apply_with_input(self, psi, t_idx, value):

@@ -26,6 +26,8 @@ class HealingConfig:
     adaptive: bool = False
     anomaly_threshold: float = 3.0
     warmup: int = 30
+    alpha: float = 0.02
+    k: float = 10.0
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,8 @@ def build_healing(reservoir: FDReservoir, cfg: ExperimentConfig = DEFAULT) -> He
         adaptive=h.adaptive,
         anomaly_threshold=h.anomaly_threshold,
         warmup=h.warmup,
+        alpha=h.alpha,
+        k=h.k,
     )
 
 

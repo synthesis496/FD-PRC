@@ -33,30 +33,43 @@ def synthetic_ecg(seed=42, samples=2400, sample_rate=100):
 
 
 def denoise(observed, clean, train_len=1000):
-    """Train on paired clean samples, then predict the held-out stream without updates."""
+    """Train on paired clean samples and gate innovations from prior-step forecasts."""
     observed = np.asarray(observed, dtype=float)
     clean = np.asarray(clean, dtype=float)
     if (observed.ndim != 1 or clean.shape != observed.shape
             or not 1 <= train_len < len(clean)):
         raise ValueError("signals must match and train_len must leave a held-out split")
     reservoir = FDReservoir(seed=42, multi_timescale=True)
-    healing = HealingLayer(reservoir.psi, adaptive=True, anomaly_threshold=8.0)
-    raw = collect(reservoir, observed, heal=healing, standardize=False)
+    raw = collect(reservoir, observed, standardize=False)
+    forecast_scaler = FeatureScaler().fit(raw[:train_len])
+    forecast_features = forecast_scaler.transform(raw)
+    forecast_readout = HebbianReadout().fit(
+        forecast_features[:train_len - 1], clean[1:train_len],
+    )
+    input_predictions = np.empty_like(observed)
+    input_predictions[0] = observed[0]
+    input_predictions[1:] = forecast_readout.predict(forecast_features[:-1])
+
+    reservoir = FDReservoir(seed=42, multi_timescale=True)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=50)
+    raw = collect(reservoir, observed, heal=healing, standardize=False,
+                  input_predictions=input_predictions)
     scaler = FeatureScaler().fit(raw[:train_len])
     features = scaler.transform(raw)
     readout = HebbianReadout().fit(features[:train_len], clean[:train_len])
-    return readout.predict(features), healing.input_anomaly_count
+    prediction = readout.predict(features)
+    return prediction, np.flatnonzero(np.asarray(healing.input_gate_history) >= 0.5)
 
 
 def main():
     time, clean, observed, spikes = synthetic_ecg()
     train_len = 1000
-    prediction, gate_events = denoise(observed, clean, train_len)
+    prediction, gate_steps = denoise(observed, clean, train_len)
     heldout = slice(train_len, None)
     noisy_rmse = np.sqrt(np.mean((observed[heldout] - clean[heldout]) ** 2))
     model_rmse = np.sqrt(np.mean((prediction[heldout] - clean[heldout]) ** 2))
     print(f"Held-out RMSE: noisy={noisy_rmse:.6f}, FD-PRC={model_rmse:.6f}")
-    print(f"Input gate events: {gate_events}")
+    print(f"Input gate events: {len(gate_steps)} at {gate_steps.tolist()}")
 
     fig, axes = plt.subplots(2, 1, figsize=(12, 6), constrained_layout=True)
     for ax, sl in zip(axes, (slice(train_len, None), slice(1100, 1370))):

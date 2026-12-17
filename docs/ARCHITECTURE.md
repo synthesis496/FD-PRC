@@ -41,18 +41,19 @@ Multi-timescale mode and limit-cycle feedback are opt-in.
 
 The legacy `HealingLayer` contracts toward its initial state, with
 Fibonacci-step block jumps. `adaptive=True` instead keeps an exponentially
-weighted reference `psi_ref` and running statistics for innovation distance
-`||psi - psi_ref||` and raw scalar input. During warmup it accepts samples.
-Thereafter, it flags distances above `mean + threshold * max(std, 0.02)`
-or input deviations above `threshold * max(input_std, 0.02)`. The update
-weight is initially `1/count`, then `0.05*(0.5+0.5*fib_time/phi)`.
-Flagged input values are excluded from input statistics; on either trigger,
-state statistics and reference are not updated. With standardized excess
-`e`, the state is normalized after interpolation toward `psi_ref` with
-strength `1-exp(-gamma_heal*e)`. The input gate is heuristic and can flag
-legitimate waveforms. Detected input outliers are replaced by the last accepted
-value in both the reservoir conditioner and explicit input-delay features;
-state-only anomalies do not imply that the input itself is corrupt.
+weighted reference `psi_ref`, running statistics for state innovation distance
+`||psi - psi_ref||`, and a robust EMA baseline for absolute input prediction
+error. Input prediction uses the preceding readout forecast when supplied to
+`collect(..., input_predictions=...)`; otherwise it extrapolates recent
+accepted inputs locally. During warmup the gate accepts samples and learns
+prediction errors. Thereafter, it computes a sigmoid gate from the difference
+between current prediction error and `mean + k*std`; `alpha` controls EMA
+smoothing and `k` controls sensitivity. Winsorized inlier updates prevent rare
+peaks from inflating the baseline. The soft gate blends the input toward its
+prediction before the reservoir conditioner and explicit input-delay
+features. State innovation healing remains independently thresholded by
+`anomaly_threshold`. Both gates are heuristic; their behavior depends on
+signal and forecast quality.
 
 Input screening is performed before the reservoir update; state healing is
 applied afterward. `apply(psi, t)` remains
