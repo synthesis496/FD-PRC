@@ -9,7 +9,7 @@ from .readout import (
     HebbianReadout, RidgeReadout, ZeroShotReadout,
     mae, r2, recovery_time, ridge_fit, ridge_predict, rmse,
 )
-from .data import sine_signal, mackey_glass, narma10, collect
+from .data import sine_signal, mackey_glass, narma10, collect, FeatureScaler
 from .config import (
     DEFAULT, ExperimentConfig, ReservoirConfig, HealingConfig,
     ReadoutConfig, DataConfig, build_reservoir, build_healing, build_readout,
@@ -19,7 +19,7 @@ __all__ = [
     "FDReservoir", "FDNoFib", "FDNoMirror", "FDNoLimitCycle", "IDENTITY_HEAL",
     "PHI", "fibonacci_word", "HealingLayer", "RidgeReadout", "HebbianReadout",
     "ZeroShotReadout", "ridge_fit", "ridge_predict", "rmse", "mae", "r2",
-    "recovery_time", "sine_signal", "mackey_glass", "narma10", "collect",
+    "recovery_time", "sine_signal", "mackey_glass", "narma10", "collect", "FeatureScaler",
     "DEFAULT", "ExperimentConfig", "ReservoirConfig", "HealingConfig",
     "ReadoutConfig", "DataConfig", "build_reservoir", "build_healing", "build_readout",
 ]

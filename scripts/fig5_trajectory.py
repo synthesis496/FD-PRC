@@ -32,6 +32,7 @@ def main():
     ax.grid(alpha=0.3)
     fig.tight_layout()
     fig.savefig(OUT / "fig5_trajectory.png", dpi=150)
+    fig.savefig(OUT / "fig5_trajectory.svg")
 
 
 main()

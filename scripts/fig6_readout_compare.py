@@ -17,7 +17,7 @@ def main():
     n_tr = int(0.7 * len(u))
 
     fd = FDReservoir()
-    X = collect(fd, u)
+    X = collect(fd, u, train_len=n_tr - 1)
 
     X_train, y_train = X[:n_tr - 1], u[1:n_tr]
     X_test, y_test = X[n_tr:-1], u[n_tr + 1:]
@@ -25,7 +25,7 @@ def main():
     models = {
         "Ridge (L2)": RidgeReadout(alpha=1e-6),
         "Hebbian (1-pass)": HebbianReadout(eta=1e-3),
-        "Zero-Shot (Random)": ZeroShotReadout(seed=42),
+        "Zero-Shot (Seeded Projection)": ZeroShotReadout(seed=42),
     }
 
     results = {}
@@ -49,6 +49,7 @@ def main():
 
     fig.tight_layout()
     fig.savefig(OUT / "fig6_readout_compare.png", dpi=150)
+    fig.savefig(OUT / "fig6_readout_compare.svg")
     plt.close(fig)
 
 

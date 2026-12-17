@@ -23,7 +23,7 @@ models = {
 
 results = {}
 for name, fd in models.items():
-    X = collect(fd, u)
+    X = collect(fd, u, train_len=n_tr - 1)
     w = ridge_fit(X[:n_tr - 1], u[1:n_tr])
     results[name] = rmse(u[n_tr + 1:], ridge_predict(X[n_tr:-1], w))
 
@@ -38,3 +38,4 @@ ax.set_title("Pillar ablation")
 ax.grid(alpha=0.3, axis="y")
 fig.tight_layout()
 fig.savefig(OUT / "fig4_ablation.png", dpi=150)
+fig.savefig(OUT / "fig4_ablation.svg")

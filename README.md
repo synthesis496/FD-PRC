@@ -19,18 +19,18 @@ The table reproduces the latest checked-in [`RESULTS.md`](RESULTS.md). Values ar
 
 | Task | FD-PRC Zero-Shot | FD-PRC One-Pass Hebbian | FD-PRC Few-Shot ($K=30$) | Standard ESN Zero-Shot | Standard ESN Few-Shot ($K=30$) |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| Mackey-Glass (Chaotic) | 0.333184 | 0.349539 | 0.497809 | 1.637163 | 0.292555 |
-| Mackey-Glass + Shock | 0.411410 | 0.493436 | 0.611356 | 0.735850 | 0.289824 |
-| NARMA-10 (Chaotic) | 1.078913 | 0.972372 | 1.002109 | 1.336612 | 1.045521 |
-| NARMA-10 + Shock | 0.948763 | 1.038271 | 1.196277 | 0.944214 | 0.902642 |
+| Mackey-Glass (Chaotic) | 1.358943 | 0.348533 | 0.493841 | 1.682202 | 0.497283 |
+| Mackey-Glass + Shock | 2.657309 | 0.457600 | 0.675565 | 0.975666 | 0.311638 |
+| NARMA-10 (Chaotic) | 1.514723 | 0.968492 | 1.001485 | 1.304783 | 1.077203 |
+| NARMA-10 + Shock | 6.222899 | 1.011894 | 1.156298 | 1.198297 | 0.962619 |
 
 `benchmark_blueprint.py` generates 600-point Mackey-Glass and NARMA-10 series, each with noise 0.03, and adds another seeded noise realization with standard deviation 0.03. It normalizes each input using its first 100 samples, predicts the next sample, and splits the aligned examples 75%/25%. Both ridge models use 30 evenly spaced training examples. The FD Hebbian model fits the training sequence once and then adapts after each test prediction using that test target. The zero-shot readout does not optimize prediction error, but **does** use training-target mean and standard deviation for calibration.
 
-These are results of this particular protocol, not a strictly causal or leakage-free evaluation: `collect` standardizes features using the complete supplied sequence, including the test interval. The ESN supplies state and squared-state features; for feature matrices with at least 14 columns the same zero-shot implementation selects column `-14`, which is the current-input delay only for the FD feature layout. Comparisons therefore use different zero-shot projections. The timestamp in `RESULTS.md` is currently a literal shell expression, not a recorded update time.
+Evaluation is strictly causal: `collect(..., train_len=n)` fits feature standardization (mean/std) on the training rows only and applies it to the test rows; the ESN features use the same train-only `FeatureScaler`. Both zero-shot readouts use an identical seeded random projection (no layout-specific column), so the comparison is symmetric. Under this protocol the zero-shot readout is not competitive for FD-PRC; the earlier zero-shot advantage came from leakage and from selecting the current-input column. `RESULTS.md` records the regeneration time.
 
 <details><summary>Click to view baseline validation experiments (Figures 1–6)</summary>
 
-The following SVGs are tracked publication figures. The current scripts produce separate PNGs and may not reproduce the tracked SVGs exactly.
+The following SVGs are tracked publication figures. The scripts write both PNG and SVG copies; the SVGs were regenerated with the leakage-free protocol, though they may differ in rendering details.
 
 ### Figure 1 — One-step prediction accuracy
 
@@ -48,7 +48,7 @@ The following SVGs are tracked publication figures. The current scripts produce 
 
 ![Recovery after perturbation](docs/figures/fig3_recovery.svg)
 
-`fig3_recovery.py` injects a single +15 input perturbation after the training interval and compares prediction errors against the unperturbed signal, with and without healing. As in the other baseline scripts, `collect` standardizes features over the whole supplied sequence, including the perturbation and test interval.
+`fig3_recovery.py` injects a single +15 input perturbation after the training interval and compares prediction errors against the unperturbed signal, with and without healing. Feature standardization is fit on the training interval only.
 
 ### Figure 4 — Pillar ablation
 
@@ -84,17 +84,17 @@ Generate a signal, collect features with healing, and train a ridge readout for 
 from fdprc import FDReservoir, HealingLayer, RidgeReadout, collect, rmse, sine_signal
 
 signal = sine_signal(T=2000, noise=0.05, seed=0)
+split = int(0.7 * len(signal))
 reservoir = FDReservoir(seed=42)
 healing = HealingLayer(reservoir.psi)
-features = collect(reservoir, signal, heal=healing)
+features = collect(reservoir, signal, heal=healing, train_len=split - 1)
 
-split = int(0.7 * len(signal))
 readout = RidgeReadout(alpha=1e-6).fit(features[:split - 1], signal[1:split])
 predictions = readout.predict(features[split:-1])
 print(f"Held-out RMSE: {rmse(signal[split + 1:], predictions):.4f}")
 ```
 
-Each feature row at index `t` is paired with the signal at `t + 1`; the example omits the boundary pair and does not reset the reservoir between training and test. As in the benchmark, feature standardization uses the entire signal, so the held-out score is illustrative rather than a leakage-free evaluation. `RidgeReadout` retains an intercept; the lower-level `ridge_fit` returns only weights and `ridge_predict` applies only those weights.
+Each feature row at index `t` is paired with the signal at `t + 1`; the example omits the boundary pair and does not reset the reservoir between training and test. Pass `train_len` to `collect` (or a fitted `FeatureScaler` via `scaler=`) so standardization statistics come from the training rows only; omitting both standardizes over the whole sequence and leaks test statistics. `RidgeReadout` retains an intercept; the lower-level `ridge_fit` returns only weights and `ridge_predict` applies only those weights.
 
 ## Reproducibility
 
@@ -139,7 +139,7 @@ The CI workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) uses 
 3. **Mirror and dimensional folding:** the reservoir transforms its state with mirror cancellation and within-block folding before returning amplitude, phase, and power observables. `collect` further compresses symmetric observable pairs.
 4. **Bounded map:** the reservoir's limit-cycle map uses `tanh` magnitudes and a time-dependent phase; the state is normalized after each step.
 
-For the default reservoir, `collect` returns 46 features per input: 32 folded observables, 10 input delays (including the current input), and four bilinear delay products. It standardizes each column over the supplied sequence and applies `tanh`. For smaller reservoirs the folded portion can have fewer than 32 columns. `FDReservoir.step` instead returns `3 * n_qudits * d` raw observables; these are not interchangeable with collected features.
+For the default reservoir, `collect` returns 46 features per input: 32 folded observables, 10 input delays (including the current input), and four bilinear delay products. It standardizes each column (train-only statistics when `train_len` or `scaler` is given) and applies `tanh`. For smaller reservoirs the folded portion can have fewer than 32 columns. `FDReservoir.step` instead returns `3 * n_qudits * d` raw observables; these are not interchangeable with collected features.
 
 The public API exports `FDNoFib`, `FDNoMirror`, and `FDNoLimitCycle` ablations; `sine_signal`, `mackey_glass`, and `narma10` generators; `RidgeReadout`, `HebbianReadout`, and `ZeroShotReadout`; and `rmse`, `mae`, `r2`, and `recovery_time` metrics. `ExperimentConfig` and `build_reservoir`, `build_healing`, and `build_readout` provide configuration-based construction. Note that `ReservoirConfig` defaults (`gamma=0.15`, `beta=0.4`) differ from direct `FDReservoir` defaults (`gamma=0.35`, `beta=PHI`). `build_readout` returns a ridge fitting function, not a readout instance.
 

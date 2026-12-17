@@ -21,13 +21,13 @@ def run_single(nz, seed):
     n_tr = int(0.7 * len(u))
 
     fd = FDReservoir(seed=seed)
-    X = collect(fd, u)
+    X = collect(fd, u, train_len=n_tr - 1)
     w = ridge_fit(X[:n_tr - 1], u[1:n_tr])
     err_no = rmse(u[n_tr + 1:], ridge_predict(X[n_tr:-1], w))
 
     fd2 = FDReservoir(seed=seed)
     heal2 = HealingLayer(fd2.psi)
-    X2 = collect(fd2, u, heal=heal2)
+    X2 = collect(fd2, u, heal=heal2, train_len=n_tr - 1)
     w2 = ridge_fit(X2[:n_tr - 1], u[1:n_tr])
     err_heal = rmse(u[n_tr + 1:], ridge_predict(X2[n_tr:-1], w2))
 
@@ -63,6 +63,7 @@ def main():
     ax.grid(alpha=0.3)
     fig.tight_layout()
     fig.savefig(OUT / "fig2_noise_sweep.png", dpi=150)
+    fig.savefig(OUT / "fig2_noise_sweep.svg")
 
 
 main()

@@ -58,13 +58,30 @@ def narma10(T=2000, noise=0.0, seed=0):
     return y
 
 
-def _standardize_bound(features):
-    """Standardize each observable safely, then bound outlier influence."""
-    center = np.mean(features, axis=0)
-    scale = np.std(features, axis=0)
-    scale = np.where(scale > _FEATURE_EPS, scale, 1.0)
-    standardized = (features - center) / scale
-    return np.tanh(np.clip(standardized, -5.0, 5.0))
+class FeatureScaler:
+    """Column standardizer with tanh bounding; statistics come from ``fit`` only."""
+
+    def __init__(self, mean=None, std=None):
+        self.mean = None if mean is None else np.asarray(mean, dtype=float)
+        self.std = None if std is None else np.asarray(std, dtype=float)
+
+    def fit(self, features):
+        features = np.asarray(features, dtype=float)
+        if features.ndim != 2 or features.shape[0] == 0:
+            raise ValueError("features must be a non-empty two-dimensional array")
+        self.mean = np.mean(features, axis=0)
+        scale = np.std(features, axis=0)
+        self.std = np.where(scale > _FEATURE_EPS, scale, 1.0)
+        return self
+
+    def transform(self, features):
+        if self.mean is None or self.std is None:
+            raise ValueError("fit must be called before transform")
+        standardized = (np.asarray(features, dtype=float) - self.mean) / self.std
+        return np.tanh(np.clip(standardized, -5.0, 5.0))
+
+    def fit_transform(self, features):
+        return self.fit(features).transform(features)
 
 
 def _apply_ufold_mirror_compression(states, target_dim=32):
@@ -91,14 +108,24 @@ def _apply_ufold_mirror_compression(states, target_dim=32):
     return folded
 
 
-def collect(fd, u_series, heal=IDENTITY_HEAL):
+def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None):
     """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
 
     Produces a tight 46-dimensional feature representation:
     - 32 folded & mirror-cancelled quantum/photonic observables
     - 10 causal input delays
     - 4 multi-scale Fibonacci bilinear cross-terms u(t-F_a)*u(t-F_b)
+
+    Raw features at step t depend only on inputs up to t. Standardization
+    statistics are chosen as follows, so test data can be kept out of them:
+
+    - ``scaler``: a fitted ``FeatureScaler`` is applied as-is.
+    - ``train_len``: statistics are fit on the first ``train_len`` rows only
+      and applied to every row (leakage-free).
+    - neither: statistics use the whole sequence (legacy, not leakage-free).
     """
+    if scaler is not None and train_len is not None:
+        raise ValueError("pass either scaler or train_len, not both")
     inputs = np.asarray(u_series, dtype=float)
     if inputs.ndim != 1 or not np.isfinite(inputs).all():
         raise ValueError("u_series must be a finite one-dimensional sequence")
@@ -122,6 +149,11 @@ def collect(fd, u_series, heal=IDENTITY_HEAL):
         input_features[:, a] * input_features[:, b] for a, b in fib_pairs
     ])
 
-    return _standardize_bound(
-        np.column_stack((folded_states, input_features, cross_features))
-    )
+    raw = np.column_stack((folded_states, input_features, cross_features))
+    if scaler is not None:
+        return scaler.transform(raw)
+    if train_len is None:
+        return FeatureScaler().fit_transform(raw)
+    if not 0 < train_len <= len(raw):
+        raise ValueError("train_len must be in [1, len(u_series)]")
+    return FeatureScaler().fit(raw[:train_len]).transform(raw)

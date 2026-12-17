@@ -20,13 +20,13 @@ perturb[perturb_at] = 15.0
 perturbed_u = u + perturb
 
 fd_no = FDReservoir()
-X_no = collect(fd_no, perturbed_u)
+X_no = collect(fd_no, perturbed_u, train_len=n_tr - 1)
 w_no = ridge_fit(X_no[:n_tr - 1], u[1:n_tr])
 err_no = np.abs(ridge_predict(X_no[n_tr:-1], w_no) - u[n_tr + 1:])
 
 fd_h = FDReservoir()
 heal = HealingLayer(fd_h.psi)
-X_h = collect(fd_h, perturbed_u, heal=heal)
+X_h = collect(fd_h, perturbed_u, heal=heal, train_len=n_tr - 1)
 w_h = ridge_fit(X_h[:n_tr - 1], u[1:n_tr])
 err_h = np.abs(ridge_predict(X_h[n_tr:-1], w_h) - u[n_tr + 1:])
 
@@ -41,4 +41,5 @@ ax.legend()
 ax.grid(alpha=0.3)
 fig.tight_layout()
 fig.savefig(OUT / "fig3_recovery.png", dpi=150)
+fig.savefig(OUT / "fig3_recovery.svg")
 plt.close(fig)

@@ -3,7 +3,7 @@
 from pathlib import Path
 import numpy as np
 
-from fdprc.data import collect, mackey_glass, narma10
+from fdprc.data import FeatureScaler, collect, mackey_glass, narma10
 from fdprc.healing import HealingLayer
 from fdprc.readout import HebbianReadout, RidgeReadout, ZeroShotReadout, rmse
 from fdprc.reservoir import FDReservoir
@@ -90,8 +90,12 @@ def benchmark_task(name, u, perturb=False, return_traces=False):
     fd = FDReservoir(n_qudits=8, d=4, input_scale=0.25,
                      spectral_radius=0.95, seed=123)
     healing = HealingLayer(fd.psi.copy(), gamma_heal=0.08)
-    fd_features = collect(fd, u_norm, heal=healing)
+    # Feature row t pairs with target t+1, so the first `n_train` rows are the
+    # training split; standardization statistics come from those rows only.
+    n_train = int(0.75 * (len(u_norm) - 1))
+    fd_features = collect(fd, u_norm, heal=healing, train_len=n_train)
     esn_features = collect_esn(u_norm, dim=fd_features.shape[1] // 2, seed=123)
+    esn_features = FeatureScaler().fit(esn_features[:n_train]).transform(esn_features)
 
     Xtr, ytr, Xte, yte, few = next_step_split(fd_features, u_norm)
     fd_zero, fd_zero_pred = evaluate_model(ZeroShotReadout(seed=123), Xtr, ytr, Xte, yte)

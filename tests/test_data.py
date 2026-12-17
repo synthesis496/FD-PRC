@@ -1,6 +1,6 @@
 import numpy as np
 
-from fdprc.data import collect, mackey_glass, narma10, sine_signal
+from fdprc.data import FeatureScaler, collect, mackey_glass, narma10, sine_signal
 from fdprc.reservoir import FDReservoir
 
 
@@ -25,3 +25,33 @@ def test_narma10_generator():
     assert series.shape == (256,) 
     assert np.isfinite(series).all()
     assert np.std(series) > 0.0
+
+
+def test_collect_train_len_ignores_future_statistics():
+    signal = sine_signal(T=120, noise=0.05, seed=1)
+    n_train = 80
+    base = collect(FDReservoir(seed=2), signal, train_len=n_train)
+
+    changed = signal.copy()
+    changed[n_train:] += 50.0
+    altered = collect(FDReservoir(seed=2), changed, train_len=n_train)
+
+    np.testing.assert_allclose(altered[:n_train], base[:n_train])
+    assert not np.allclose(altered[n_train:], base[n_train:])
+
+
+def test_collect_default_standardizes_over_whole_sequence():
+    signal = sine_signal(T=120, noise=0.05, seed=1)
+    changed = signal.copy()
+    changed[80:] += 50.0
+    leaky = collect(FDReservoir(seed=2), signal)
+    leaky_changed = collect(FDReservoir(seed=2), changed)
+    assert not np.allclose(leaky[:80], leaky_changed[:80])
+
+
+def test_feature_scaler_uses_only_fitted_statistics():
+    train = np.random.default_rng(0).standard_normal((50, 3))
+    scaler = FeatureScaler().fit(train)
+    np.testing.assert_allclose(scaler.mean, train.mean(axis=0))
+    shifted = scaler.transform(train + 100.0)
+    assert np.all(shifted > 0.99)

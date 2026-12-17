@@ -183,11 +183,10 @@ class HebbianReadout:
 class ZeroShotReadout:
     """Deterministic zero-regression readout, calibrated only by stream moments.
 
-    ``collect`` appends ten standardized input-delay columns, with the current
-    input first. For those feature matrices this readout projects the current
-    input directly and matches its calibration mean and variance to the target
-    stream. Other feature matrices use a fixed seeded projection. No weights
-    are fit by minimizing target prediction error.
+    Features are projected onto a fixed seeded random direction (identical
+    for any model given the same width and seed), and the projection's mean
+    and variance are matched to the target stream. No weights are fit by
+    minimizing target prediction error, and no feature layout is assumed.
     """
 
     def __init__(self, seed=42):
@@ -201,12 +200,8 @@ class ZeroShotReadout:
         if y.ndim != 1:
             raise ValueError("ZeroShotReadout supports one-dimensional targets")
 
-        if X.shape[1] >= 14:
-            projection_weights = np.zeros(X.shape[1], dtype=float)
-            projection_weights[-14] = 1.0
-        else:
-            rng = np.random.default_rng(self.seed)
-            projection_weights = rng.standard_normal(X.shape[1])
+        rng = np.random.default_rng(self.seed)
+        projection_weights = rng.standard_normal(X.shape[1])
 
         center = X.mean(axis=0)
         projected = (X - center) @ projection_weights

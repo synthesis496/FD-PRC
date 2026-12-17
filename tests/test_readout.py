@@ -75,3 +75,12 @@ def test_invalid_readout_shapes_are_rejected(dataset):
         ridge_fit(X, y[:-1])
     with pytest.raises(ValueError):
         RidgeReadout().predict(X)
+
+
+def test_zero_shot_projection_is_layout_independent():
+    rng = np.random.default_rng(0)
+    X, y = rng.standard_normal((60, 20)), rng.standard_normal(60)
+    model = ZeroShotReadout(seed=5).fit(X, y)
+    expected = np.random.default_rng(5).standard_normal(20)
+    gain = model.w[0] / expected[0]
+    np.testing.assert_allclose(model.w, expected * gain)

@@ -20,7 +20,8 @@ def test_recovery_script_produces_finite_error_traces(monkeypatch):
         assert result[name].shape == (n_test,)
         assert np.isfinite(result[name]).all()
     assert result["perturb_at"] > result["n_tr"]
-    assert saved == [ROOT / "docs" / "figures" / "fig3_recovery.png"]
+    figures = ROOT / "docs" / "figures"
+    assert saved == [figures / "fig3_recovery.png", figures / "fig3_recovery.svg"]
 
 
 def test_physics_verifier_runs_outside_repository(tmp_path):
