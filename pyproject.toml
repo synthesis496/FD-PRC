@@ -33,6 +33,7 @@ DOI = "https://doi.org/10.5281/zenodo.24509031"
 [project.optional-dependencies]
 dev = ["pytest>=7.4", "pillow>=10.0"]
 demo = ["streamlit>=1.30"]
+realdata = ["wfdb>=4.1.0"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }

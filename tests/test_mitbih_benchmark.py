@@ -1,0 +1,94 @@
+import importlib.util
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+
+spec = importlib.util.spec_from_file_location(
+    "mitbih_benchmark", Path(__file__).resolve().parents[1] / "examples" / "mitbih_benchmark.py"
+)
+benchmark = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(benchmark)
+
+
+def test_source_fallback_and_live_record_parity(monkeypatch):
+    clean, beats, _ = benchmark.load_record(offline=True)
+    assert len(clean) == 10000
+    assert len(beats) == 35
+
+    def unavailable(*args, **kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setitem(sys.modules, "wfdb", SimpleNamespace(rdrecord=unavailable))
+    with pytest.warns(RuntimeWarning, match="using bundled"):
+        fallback, fallback_beats, source = benchmark.load_record()
+    np.testing.assert_array_equal(fallback, clean)
+    np.testing.assert_array_equal(fallback_beats, beats)
+    assert "bundled" in source
+
+    record = SimpleNamespace(fs=360, units=["mV"], p_signal=clean[:, None])
+    annotations = SimpleNamespace(sample=np.r_[18, beats], symbol=["+"] + ["N"] * len(beats))
+    monkeypatch.setitem(sys.modules, "wfdb", SimpleNamespace(
+        rdrecord=lambda *args, **kwargs: record,
+        rdann=lambda *args, **kwargs: annotations))
+    actual, actual_beats, source = benchmark.load_record()
+    np.testing.assert_array_equal(actual, clean)
+    np.testing.assert_array_equal(actual_beats, beats)
+    assert "PhysioNet" in source
+
+
+def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_path):
+    clean, beats, _ = benchmark.load_record(offline=True)
+    observed, spikes, dropouts = benchmark.corrupt(clean, beats, 5000)
+    assert not np.any(spikes[:5000] | dropouts[:5000])
+    assert spikes.sum() == 18
+    assert dropouts.sum() == 45
+    assert np.all(observed[dropouts] == 0)
+    assert np.any(spikes[beats])
+    assert np.any(dropouts[beats])
+    np.testing.assert_array_equal(observed, benchmark.corrupt(clean, beats, 5000)[0])
+
+    result = benchmark.run_benchmark(clean, beats)
+    assert set(result["metrics"]) == {
+        "FD + healing", "FD without healing", "ESN", "Causal 10-tap ridge", "Corrupted input"
+    }
+    for metric in result["metrics"].values():
+        assert all(np.isfinite(value) for value in metric.values())
+        assert metric["runtime_ms"] >= 0
+    score = result["gate_scores"]
+    assert score["tp"] <= score["spike_samples"] == 18
+    assert score["flagged"] >= score["tp"]
+    assert 0 <= score["precision"] <= 1 and 0 <= score["recall"] <= 1
+    figure = tmp_path / "figure.svg"
+    benchmark.save_figure(result, figure)
+    assert figure.read_text().startswith("<?xml")
+
+    monkeypatch.setattr(benchmark, "corrupt", lambda *args: (observed, spikes, dropouts))
+    changed = clean.copy()
+    changed[5000:] += 10
+    target_changed = benchmark.run_benchmark(changed, beats)
+    for name in result["predictions"]:
+        np.testing.assert_array_equal(result["predictions"][name], target_changed["predictions"][name])
+
+    changed_observed = observed.copy()
+    changed_observed[8000:] += 10
+    monkeypatch.setattr(benchmark, "corrupt", lambda *args: (changed_observed, spikes, dropouts))
+    future_changed = benchmark.run_benchmark(clean, beats)
+    for name in result["predictions"]:
+        np.testing.assert_allclose(result["predictions"][name][:8000],
+                                   future_changed["predictions"][name][:8000], atol=1e-12)
+
+
+def test_gate_counts_beat_false_alarms_separately():
+    gate = np.zeros(150, dtype=bool)
+    spikes = np.zeros_like(gate)
+    dropouts = np.zeros_like(gate)
+    spikes[90:93] = True
+    gate[[90, 91, 131]] = True
+    scores = benchmark.gate_scores(gate, spikes, dropouts, [91, 130], 50, radius=5)
+    assert scores["precision"] == pytest.approx(2 / 3)
+    assert scores["recall"] == pytest.approx(2 / 3)
+    assert scores["eligible_beats"] == scores["beat_false_alarms"] == 1
