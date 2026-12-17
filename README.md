@@ -4,7 +4,7 @@
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24509031-blue)](https://doi.org/10.5281/zenodo.24509031)
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![License AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue)
-![Version v3.0.0](https://img.shields.io/badge/Version-v3.0.0-blue)
+![Version v3.1.0](https://img.shields.io/badge/Version-v3.1.0-blue)
 ![Optional backend Qiskit Quantum](https://img.shields.io/badge/Optional%20backend-Qiskit%20Quantum-blue)
 ![Optional backend C99 TinyML](https://img.shields.io/badge/Optional%20backend-C99%20TinyML-blue)
 

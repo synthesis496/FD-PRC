@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "Fibonacci-Dissipative Physical Reservoir Computing (FD-PRC)"
-version: "v3.0.0"
+version: "v3.1.0"
 doi: "10.5281/zenodo.24509031"
 date-released: 2026-12-17
 url: "https://github.com/synthesis496/FD-PRC"
