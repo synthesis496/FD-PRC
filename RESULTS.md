@@ -57,8 +57,12 @@ NRMSE is the blackout RMSE against the unperturbed signal divided by the trainin
 | 99 | 0.548 | 0.543 | 0.933 |
 | Mean ± population SD | **0.969 ± 0.529** | **0.968 ± 0.530** | **1.003 ± 0.417** |
 
-This small simulated experiment does not demonstrate a healing or physical-hardware advantage: adaptive and no-healing scores are nearly identical. The bounded map used for feedback is not by itself proof of a limit-cycle attractor.
+The input gate detects all 15 injected impulses across the five trials. This small simulated experiment does not demonstrate a healing or physical-hardware advantage: adaptive and no-healing scores are nearly identical. The bounded map used for feedback is not by itself proof of a limit-cycle attractor.
 
 ## Adaptive shock recovery
 
-Figure 3 uses a single noisy sine sequence and a +15 input impulse 20 steps after the split. Using the same ridge protocol, mean absolute prediction error over the first 20 post-impulse plotted steps is 0.1234 for both no healing and adaptive healing. In this example the state-deviation gate did not trigger, so the two traces coincide; the input spike is not necessarily a state-space anomaly under this reservoir.
+Figure 3 uses a single noisy sine sequence and a +15 input impulse 20 steps after the split. The input gate detects the impulse. Using the same ridge protocol, mean absolute prediction error over the first 20 plotted steps starting at the shock is 0.1234 without healing and 0.1262 with adaptive healing; no improvement is observed. Raw input delays and the reservoir input conditioner still receive the impulse.
+
+## Synthetic ECG illustration
+
+`examples/ecg_denoising.py` generates a synthetic P-QRS-T-like waveform at 100 Hz with sinusoidal baseline wander, Gaussian noise and four signed motion spikes in the held-out portion. A multi-timescale FD reservoir and adaptive healer process the stream; the scaler and supervised one-pass Hebbian readout fit only the first 1,000 paired clean/noisy samples. Readout weights are frozen during evaluation. For seed 42, held-out RMSE is 0.1275 for the corrupted input and 0.1062 for the prediction (arbitrary amplitude units). The input gate fires 79 times across the stream, including normal waveform excursions, so it is not a validated artifact detector. This is a single synthetic, nonclinical illustration, not evidence of real-world or medical performance.

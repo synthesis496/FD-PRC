@@ -1,0 +1,87 @@
+# Architecture and API notes
+
+FD-PRC is a numerical simulation of a reservoir, not a physical device. Its
+bounded maps and empirical diagnostics do not prove an attractor, the echo
+state property for every input, or clinical utility.
+
+## Input and timing
+
+`FDReservoir` maintains a complex state `psi` of dimension `n_qudits * d`.
+At each step it standardizes the input using causal Welford running moments,
+clips the standardized value to [-5, 5], and averages it with available
+delayed values at taps `(1, 2, 3, 5, 8, 13)` using weights `1, 1/2, 1/3, ...`.
+This conditioner includes the current sample and does not exclude anomalies.
+The bounded input drive is scaled by `input_scale`.
+
+For integer `t`, let `phi=(1+sqrt(5))/2`, `f=(t*phi) mod 1`, and
+`g=1` on even steps and `phi` on odd steps. The reservoir timing is
+`tau = g * (1 - (f*phi mod 1)) * (0.5 + f)`. Timing and phase are
+precomputed for steps 0–8191; other steps are computed directly.
+
+## Reservoir dynamics
+
+The legacy default constructs `drive = input_scale * conditioned_input *
+w_in * exp(2*pi*i*tau)` and `M(psi) = 2*mu - reverse(psi)`. It applies
+`candidate = mu - L(psi - i*dt*tau*M(psi)*psi + drive, tau)`, where
+`L(z,tau) = tanh(abs(z))*exp(i*(arg(z)+beta*tau))`, and updates
+`psi <- (1-leak)*psi + leak*candidate`, with
+`leak = spectral_radius * exp(-gamma*dt)`. The state is normalized.
+
+With `multi_timescale=True`, block rates are
+`gamma_j = gamma * geomspace(1.5, 80, n_qudits)[j]` and
+`r_j = spectral_radius * (1-exp(-gamma_j*dt))`. For
+`v=tanh(input_scale*conditioned_input)`, the target is
+`psi_initial + (w_in*v + 2*w_quadratic*v**2)/sqrt(dim)`. Optionally,
+`limit_cycle_feedback * L(psi,tau)` is added to this target. Each block
+interpolates toward its target with `r_j`, and the entire state is normalized.
+Multi-timescale mode and limit-cycle feedback are opt-in.
+
+## Healing and features
+
+The legacy `HealingLayer` contracts toward its initial state, with
+Fibonacci-step block jumps. `adaptive=True` instead keeps an exponentially
+weighted reference `psi_ref` and running statistics for innovation distance
+`||psi - psi_ref||` and raw scalar input. During warmup it accepts samples.
+Thereafter, it flags distances above `mean + threshold * max(std, 0.02)`
+or input deviations above `threshold * max(input_std, 0.02)`. The update
+weight is initially `1/count`, then `0.05*(0.5+0.5*fib_time/phi)`.
+Flagged input values are excluded from input statistics; on either trigger,
+state statistics and reference are not updated. With standardized excess
+`e`, the state is normalized after interpolation toward `psi_ref` with
+strength `1-exp(-gamma_heal*e)`. The gate is heuristic, can flag legitimate
+waveforms, and does not remove anomalies from the reservoir's input
+conditioner or from explicit input-delay features.
+
+Healing is applied after the reservoir update. `apply(psi, t)` remains
+available for state-only use and custom two-argument healers remain supported.
+`apply_with_input(psi, t, u)` adds raw-input screening. For known outages,
+`autonomous_predict(..., heal_during_rollout=False)` applies healing to the
+observed seed, then pauses it while feeding predictions back; no automatic
+blackout detection is implied.
+
+Observables consist of amplitude, phase/pi and power after reverse-mirror
+cancellation and within-block folding. `collect` further combines mirror
+pairs by antisymmetric difference and bilinear products, pooling to at most
+32 values. It appends ten causal input delays and four delay products, giving
+46 columns with the default reservoir. `FeatureScaler` standardizes columns
+and applies tanh. Use `collect(..., train_len=n)` or a separately fitted
+`FeatureScaler` to avoid leaking validation/test statistics. Omitting both
+retains legacy whole-stream scaling and is unsuitable for held-out evaluation.
+
+## Readouts and diagnostics
+
+`RidgeReadout` fits a standardized ridge regression with intercept.
+`HebbianReadout.fit` is supervised, one-pass normalized LMS with running
+feature moments; `predict` does not adapt. `ZeroShotReadout` uses an identical
+seeded random projection for equal-width features and calibrates its moments
+using training targets, rather than optimizing prediction error.
+`autonomous_predict` copies its reservoir and healer, returns only future
+predictions, and requires the fitted feature scaler when training used one.
+
+`compute_lyapunov_exponent` estimates conditional divergence under a shared
+input using repeated perturbation and renormalization. `verify_echo_state_property`
+measures convergence from two initial states on a supplied stream.
+`compute_memory_capacity` trains lag-specific linear and quadratic decoders
+on direct reservoir observables and reports held-out squared correlations.
+These are finite-stream measurements, not universal stability guarantees.
+See [`RESULTS.md`](../RESULTS.md) for protocols and limitations.

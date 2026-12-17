@@ -20,6 +20,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SEEDS = (3, 11, 21, 42, 99)
 
 
+class _RecordingHealing(HealingLayer):
+    def __init__(self, initial_psi):
+        super().__init__(initial_psi, adaptive=True)
+        self.input_anomaly_steps = []
+
+    def apply_with_input(self, psi, t_idx, value):
+        result = super().apply_with_input(psi, t_idx, value)
+        if self.last_input_anomaly:
+            self.input_anomaly_steps.append(t_idx)
+        return result
+
+
 def run_trial(seed, target=None, train_end=700, blackout_at=1200,
               blackout_length=25):
     """Run a detected outage using only prior observations and predictions.
@@ -55,22 +67,26 @@ def run_trial(seed, target=None, train_end=700, blackout_at=1200,
     history = (sensor[:blackout_at] - mean) / scale
 
     fd = FDReservoir(seed=seed, multi_timescale=True, limit_cycle_feedback=0.1)
-    healing = HealingLayer(fd.psi, adaptive=True)
+    healing = _RecordingHealing(fd.psi)
     fd_no_healing = FDReservoir(seed=seed, multi_timescale=True,
                                 limit_cycle_feedback=0.1)
     esn = StandardESN(dim=fd.dim, seed=seed)
     predictions = {}
+    detected_impulses = []
     models = (("FD-PRC + adaptive healing", fd, healing),
               ("FD-PRC without healing", fd_no_healing, None),
               ("ESN", esn, None))
     for name, reservoir, heal in models:
-        raw = collect(deepcopy(reservoir), history[:train_end],
-                      heal=deepcopy(heal) if heal is not None else IDENTITY_HEAL,
+        tracker = deepcopy(heal) if heal is not None else IDENTITY_HEAL
+        raw = collect(deepcopy(reservoir), history,
+                      heal=tracker,
                       standardize=False)
-        scaler = FeatureScaler().fit(raw[:-1])
+        scaler = FeatureScaler().fit(raw[:train_end - 1])
         readout = RidgeReadout(alpha=1.0).fit(
-            scaler.transform(raw[:-1]), history[1:train_end],
+            scaler.transform(raw[:train_end - 1]), history[1:train_end],
         )
+        if heal is not None:
+            detected_impulses = [int(i) for i in spikes if i in tracker.input_anomaly_steps]
         normalized = autonomous_predict(
             reservoir, readout, history, blackout_length, heal=heal, scaler=scaler,
             heal_during_rollout=False,
@@ -81,6 +97,7 @@ def run_trial(seed, target=None, train_end=700, blackout_at=1200,
     return {
         "target": target, "sensor": sensor, "spikes": spikes,
         "blackout_at": blackout_at, "blackout_length": blackout_length,
+        "detected_impulses": detected_impulses,
         "predictions": predictions, "scale": scale,
         "nrmse": {
             name: float(np.sqrt(np.mean((prediction - truth) ** 2)) / scale)
@@ -91,6 +108,8 @@ def run_trial(seed, target=None, train_end=700, blackout_at=1200,
 
 def main():
     trials = [run_trial(seed) for seed in SEEDS]
+    print("Detected injected impulses:",
+          sum(len(t["detected_impulses"]) for t in trials), "/", 3 * len(trials))
     first = trials[0]
     start = first["blackout_at"]
     length = first["blackout_length"]

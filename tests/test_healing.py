@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import numpy as np
 import pytest
 
@@ -57,13 +59,13 @@ def test_blind_rollout_pauses_healing_and_does_not_mutate_caller(monkeypatch):
     seed = np.sin(np.arange(100) * 0.1)
     before = healing.psi_ref.copy()
     calls = []
-    original = HealingLayer.apply
+    original = HealingLayer.apply_with_input
 
-    def record(self, state, index):
+    def record(self, state, index, value):
         calls.append(index)
-        return original(self, state, index)
+        return original(self, state, index, value)
 
-    monkeypatch.setattr(HealingLayer, "apply", record)
+    monkeypatch.setattr(HealingLayer, "apply_with_input", record)
     result = autonomous_predict(
         reservoir, _CurrentInputReadout(), seed, 8, heal=healing,
         heal_during_rollout=False,
@@ -73,6 +75,42 @@ def test_blind_rollout_pauses_healing_and_does_not_mutate_caller(monkeypatch):
     np.testing.assert_allclose(result, reference)
     np.testing.assert_array_equal(healing.psi_ref, before)
     assert healing._observations == 0
+
+
+def test_input_spike_triggers_gate_and_is_excluded_from_statistics():
+    reservoir = FDReservoir(seed=4, multi_timescale=True)
+    healing = HealingLayer(reservoir.psi, adaptive=True)
+    for i in range(120):
+        reservoir.step(0.1 * np.sin(i * 0.1), i, heal=healing)
+    state_count = healing._observations
+    before = (healing._input_mean, healing._input_var, healing._input_observations)
+    reservoir.step(15.0, 120, heal=healing)
+    assert healing.last_input_anomaly
+    assert healing.input_anomaly_count >= 1
+    assert (healing._input_mean, healing._input_var, healing._input_observations) == before
+    assert healing._observations == state_count
+    reservoir.step(0.0, 121, heal=healing)
+    assert not healing.last_input_anomaly
+
+
+def test_input_gate_warmup_and_normalized_state_contraction():
+    initial = np.array([1.0, 0.0], dtype=complex)
+    healing = HealingLayer(initial, adaptive=True, warmup=10)
+    state = np.array([0.98, 0.2], dtype=complex)
+    state /= np.linalg.norm(state)
+    for index in range(10):
+        np.testing.assert_array_equal(healing.apply_with_input(state, index, 0.1), state)
+    reference = healing.psi_ref.copy()
+    before = (healing._input_mean, healing._input_var, healing._input_observations)
+    candidate = np.array([0.977, 0.213], dtype=complex)
+    candidate /= np.linalg.norm(candidate)
+    np.testing.assert_array_equal(deepcopy(healing).apply(candidate, 10), candidate)
+    corrected = healing.apply_with_input(candidate, 10, 5.0)
+    assert healing.last_input_anomaly
+    assert (healing._input_mean, healing._input_var, healing._input_observations) == before
+    assert np.linalg.norm(corrected) == pytest.approx(1.0)
+    assert np.linalg.norm(corrected - reference) < np.linalg.norm(candidate - reference)
+    np.testing.assert_array_equal(healing.apply_with_input(state, 11, 0.1), state)
 
 
 @pytest.mark.parametrize("kwargs", [

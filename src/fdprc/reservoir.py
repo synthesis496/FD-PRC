@@ -223,7 +223,9 @@ class FDReservoir:
             self.psi = (1.0 - leak) * self.psi + leak * psi_cand
         norm = np.linalg.norm(self.psi)
         self.psi = self.psi / norm if norm > 1e-12 else np.ones_like(self.psi) / np.sqrt(self.dim)
-        self.psi = heal.apply(self.psi, t_idx)
+        apply_with_input = getattr(heal, "apply_with_input", None)
+        self.psi = (apply_with_input(self.psi, t_idx, u)
+                    if apply_with_input is not None else heal.apply(self.psi, t_idx))
         norm = np.linalg.norm(self.psi)
         if not np.isfinite(norm) or norm <= 1e-12:
             self.psi = np.ones_like(self.psi) / np.sqrt(self.dim)
