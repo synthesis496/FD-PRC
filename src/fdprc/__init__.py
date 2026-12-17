@@ -6,6 +6,7 @@ from .reservoir import (
 )
 from .healing import HealingLayer
 from .quantum import QuantumFDReservoir
+from .export_c import CRunner, export_to_c
 from .readout import (
     HebbianReadout, RidgeReadout, ZeroShotReadout,
     mae, r2, recovery_time, ridge_fit, ridge_predict, rmse,
@@ -23,7 +24,7 @@ from .config import (
 
 __all__ = [
     "FDReservoir", "FDNoFib", "FDNoMirror", "FDNoLimitCycle", "IDENTITY_HEAL",
-    "PHI", "fibonacci_word", "HealingLayer", "QuantumFDReservoir", "RidgeReadout", "HebbianReadout",
+    "PHI", "fibonacci_word", "HealingLayer", "QuantumFDReservoir", "CRunner", "export_to_c", "RidgeReadout", "HebbianReadout",
     "ZeroShotReadout", "ridge_fit", "ridge_predict", "rmse", "mae", "r2",
     "recovery_time", "sine_signal", "mackey_glass", "narma10", "collect", "FeatureScaler",
     "compute_lyapunov_exponent", "compute_memory_capacity",
