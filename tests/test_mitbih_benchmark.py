@@ -53,7 +53,8 @@ def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_pa
 
     result = benchmark.run_benchmark(clean, beats)
     assert set(result["metrics"]) == {
-        "FD + healing", "FD without healing", "ESN", "Causal 10-tap ridge", "Corrupted input"
+        "FD + healing", "FD + healing (spike only)", "FD without healing", "ESN",
+        "Causal 10-tap ridge", "Corrupted input"
     }
     for metric in result["metrics"].values():
         assert all(np.isfinite(value) for value in metric.values())
@@ -62,6 +63,15 @@ def test_faults_metrics_and_no_test_target_or_future_leakage(monkeypatch, tmp_pa
     assert score["tp"] <= score["spike_samples"] == 18
     assert score["flagged"] >= score["tp"]
     assert 0 <= score["precision"] <= 1 and 0 <= score["recall"] <= 1
+    starts = np.flatnonzero(dropouts & ~np.r_[False, dropouts[:-1]])
+    for start in starts:
+        np.testing.assert_array_equal(result["flatlines"][start:start + 15],
+                                      [False, False] + [True] * 13)
+        assert not result["flatlines"][start + 15]
+        held = result["accepted_inputs"][start + 2:start + 15]
+        np.testing.assert_allclose(held, held[0])
+        assert held[0] != 0
+    assert not np.any(result["flatlines"][5000:] & ~dropouts[5000:])
     figure = tmp_path / "figure.svg"
     benchmark.save_figure(result, figure)
     assert figure.read_text().startswith("<?xml")
@@ -92,3 +102,30 @@ def test_gate_counts_beat_false_alarms_separately():
     assert scores["precision"] == pytest.approx(2 / 3)
     assert scores["recall"] == pytest.approx(2 / 3)
     assert scores["eligible_beats"] == scores["beat_false_alarms"] == 1
+
+
+def test_streaming_forecast_features_match_collect():
+    class IdentityScaler:
+        def transform(self, features):
+            return features
+
+    class RecordingReadout:
+        def __init__(self):
+            self.rows = []
+
+        def predict(self, features):
+            self.rows.append(features[0].copy())
+            return np.zeros(1)
+
+    inputs = 0.1 * np.sin(np.arange(25) * 0.2)
+    forecast_reservoir = benchmark.FDReservoir(seed=42, multi_timescale=True,
+                                                complex_modes=True)
+    readout = RecordingReadout()
+    healing = benchmark.ForecastHealing(forecast_reservoir.psi, forecast_reservoir,
+                                       IdentityScaler(), readout, flatline_window=3)
+    for i, value in enumerate(inputs):
+        healing.prepare_input(value, i)
+    expected = benchmark.collect(
+        benchmark.FDReservoir(seed=42, multi_timescale=True, complex_modes=True),
+        inputs, standardize=False)
+    np.testing.assert_allclose(readout.rows, expected, atol=1e-12)

@@ -70,6 +70,17 @@ features. State innovation healing remains independently thresholded by
 `anomaly_threshold`. Both gates are heuristic; their behavior depends on
 signal and forecast quality.
 
+For adaptive healing, `flatline_window` optionally detects consecutive raw
+samples within `flatline_tolerance` of the first sample in the run. After
+warmup, a detected run forces the input gate to 1 and substitutes the supplied
+prediction without updating the input-innovation statistics. Detection starts
+at the configured sample count; earlier inputs cannot be changed
+retroactively. A changed input ends detection. The detector is disabled by
+default (`flatline_window=0`); it cannot distinguish a genuine constant signal
+from an outage or know the outage length. Sustained
+recovery requires a suitable causal prediction strategy, as in the MIT-BIH
+example.
+
 Input screening is performed before the reservoir update; state healing is
 applied afterward. `apply(psi, t)` remains
 available for state-only use and custom two-argument healers remain supported.

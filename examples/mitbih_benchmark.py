@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from fdprc import FDReservoir, FeatureScaler, HealingLayer, RidgeReadout, collect
+from fdprc.data import _apply_ufold_mirror_compression, _input_features
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -83,6 +84,39 @@ def _ridge_predict(raw, clean, train_len):
     return readout.predict(features)
 
 
+class ForecastHealing(HealingLayer):
+    """Forecast from accepted inputs and hold the forecast made at a flatline's start."""
+
+    def __init__(self, initial_psi, forecaster, scaler, readout, flatline_window):
+        super().__init__(initial_psi, adaptive=True, warmup=50,
+                         flatline_window=flatline_window)
+        self.forecaster = forecaster
+        self.scaler = scaler
+        self.readout = readout
+        self.forecast_inputs = []
+        self.next_forecast = None
+        self.run_forecast = None
+
+    def prepare_input(self, value, t_idx, prediction=None):
+        if prediction is not None:
+            raise ValueError("ForecastHealing generates its own predictions")
+        prediction = value if self.next_forecast is None else self.next_forecast
+        if (self._flatline_anchor is None
+                or abs(value - self._flatline_anchor) > self.flatline_tolerance):
+            self.run_forecast = prediction
+        elif self.flatline_window and self._flatline_count + 1 >= self.flatline_window:
+            prediction = self.run_forecast
+        accepted = super().prepare_input(value, t_idx, prediction)
+        state = self.forecaster.step(accepted, t_idx)
+        self.forecast_inputs.append(accepted)
+        inputs = np.asarray(self.forecast_inputs[-10:])
+        folded = _apply_ufold_mirror_compression(state.reshape(1, -1))
+        raw = np.column_stack((folded, _input_features(inputs)[-1:]))
+        features = self.scaler.transform(raw)
+        self.next_forecast = float(self.readout.predict(features)[0])
+        return accepted
+
+
 def gate_scores(gate, spikes, dropouts, beats, train_len, radius=18):
     """Sample-level spike precision/recall and beat-level false-alarm rate."""
     gate = np.asarray(gate, dtype=bool)
@@ -111,34 +145,34 @@ def run_benchmark(clean, beats, train_len=5000, seed=42):
     def make_fd():
         return FDReservoir(seed=seed, multi_timescale=True, complex_modes=True)
 
-    models = (("FD + healing", make_fd, True),
-              ("FD without healing", make_fd, False),
-              ("ESN", lambda: StandardESN(dim=32, seed=seed), False))
-    gate = None
-    for name, make_reservoir, heal in models:
+    models = (("FD + healing", make_fd, 3),
+              ("FD + healing (spike only)", make_fd, 0),
+              ("FD without healing", make_fd, None),
+              ("ESN", lambda: StandardESN(dim=32, seed=seed), None))
+    gate = flatlines = accepted_inputs = None
+    for name, make_reservoir, flatline_window in models:
         start = perf_counter()
         reservoir = make_reservoir()
-        healing = HealingLayer(reservoir.psi, adaptive=True, warmup=50) if heal else None
-        if heal:
+        if flatline_window is not None:
             forecast_reservoir = make_fd()
-            forecast_raw = collect(forecast_reservoir, observed, standardize=False)
+            forecast_raw = collect(forecast_reservoir, observed[:train_len], standardize=False)
             forecast_scaler = FeatureScaler().fit(forecast_raw[:train_len - 1])
             forecast_features = forecast_scaler.transform(forecast_raw)
             forecast_readout = RidgeReadout(alpha=1.0).fit(
                 forecast_features[:train_len - 1], clean[1:train_len])
-            forecast = np.empty_like(observed)
-            forecast[0] = observed[0]
-            forecast[1:] = forecast_readout.predict(forecast_features[:-1])
-            raw = collect(reservoir, observed, heal=healing, standardize=False,
-                          input_predictions=forecast)
+            healing = ForecastHealing(reservoir.psi, make_fd(), forecast_scaler,
+                                      forecast_readout, flatline_window)
+            raw = collect(reservoir, observed, heal=healing, standardize=False)
         else:
             raw = collect(reservoir, observed, standardize=False)
         if raw.shape[1] != 46:
             raise ValueError(f"{name} produced {raw.shape[1]} features, expected 46")
         predictions[name] = _ridge_predict(raw, clean, train_len)
         timings[name] = 1000 * (perf_counter() - start)
-        if heal:
+        if name == "FD + healing":
             gate = np.asarray(healing.input_gate_history) >= 0.5
+            flatlines = np.asarray(healing.flatline_history)
+            accepted_inputs = raw[:, -14]
 
     start = perf_counter()
     delays = np.zeros((len(clean), 10))
@@ -161,7 +195,8 @@ def run_benchmark(clean, beats, train_len=5000, seed=42):
                          "dropout_rmse": float(dropout_rmse),
                          "runtime_ms": timings[name]}
     return {"clean": clean, "observed": observed, "beats": beats, "spikes": spikes,
-            "dropouts": dropouts, "gate": gate, "predictions": predictions,
+            "dropouts": dropouts, "gate": gate, "flatlines": flatlines,
+            "accepted_inputs": accepted_inputs, "predictions": predictions,
             "metrics": metrics, "gate_scores": gate_scores(gate, spikes, dropouts, beats, train_len),
             "train_len": train_len}
 
@@ -179,6 +214,19 @@ def print_results(result, source):
           f"({scores['tp']}/{scores['spike_samples']} spike samples).")
     print(f"Uncorrupted annotated beats with a gate event within ±18 samples: "
           f"{scores['beat_false_alarms']}/{scores['eligible_beats']}.")
+    flatlines = result["flatlines"]
+    heldout = np.arange(len(flatlines)) >= result["train_len"]
+    print(f"Flatline detector: {np.sum(flatlines & result['dropouts'])}/"
+          f"{np.sum(result['dropouts'])} dropout samples; "
+          f"{np.sum(flatlines & ~result['dropouts'] & heldout)} other test samples flagged.")
+    starts = np.flatnonzero(result["dropouts"] & ~np.r_[False, result["dropouts"][:-1]])
+    for start in starts:
+        sl = slice(start, start + 15)
+        error = np.sqrt(np.mean((result["predictions"]["FD + healing"][sl]
+                                 - result["clean"][sl]) ** 2))
+        beat = np.any((result["beats"] >= start) & (result["beats"] < start + 15))
+        print(f"  Flatline at sample {start}: FD + healing RMSE={error:.4f} mV"
+              f"{' (annotated beat)' if beat else ''}")
     print("Runtime includes model setup, feature extraction, readout fitting and inference; "
           "excludes data loading, fault injection, scoring and plotting.")
 
@@ -206,7 +254,8 @@ def save_figure(result, path):
     axes[1].set_xlabel("Time from record start (s)")
     names = list(result["metrics"])
     values = [result["metrics"][name]["rmse"] for name in names]
-    axes[2].barh(names[::-1], values[::-1], color=["#a8b1bd", "#7d91a9", "#6f9c95", "#4786b6", "#d1492f"])
+    axes[2].barh(names[::-1], values[::-1],
+                 color=["#a8b1bd", "#7d91a9", "#6f9c95", "#4786b6", "#cf8d70", "#d1492f"])
     axes[2].set(xlabel="Held-out RMSE (mV; lower is better)",
                 title="Record 100: supervised same-record training, held-out faults")
     axes[2].grid(axis="x", alpha=0.2)
