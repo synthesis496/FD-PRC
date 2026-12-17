@@ -55,6 +55,12 @@ The public `compute_lyapunov_exponent` estimates the largest conditional exponen
 
 On one noisy Mackey-Glass stream, both models use the same corrupted inputs and online Hebbian updates; the FD model additionally uses healing and multi-timescale dynamics. **Clean targets are revealed after each prediction**, including during the 20-step blackout, so this is a supervised simulation, not unsupervised sensor recovery. Post-blackout NRMSE is 0.213 for FD-PRC and 0.217 for the ESN; recovery takes 10 and 20 steps respectively under the model-specific baseline threshold defined in [`RESULTS.md`](RESULTS.md). A single seed and two simultaneous model differences cannot establish a healing advantage.
 
+### Figure 10: Blind sensor blackout
+
+![Blind blackout forecast comparison](docs/figures/fig10_blind_blackout.svg)
+
+In this simulated **known** 25-step outage, the sensor reads zero and each model feeds back its own predictions; no targets or blackout measurements are revealed until offline scoring. Across five seeded, shifted Mackey–Glass windows with impulses, mean blackout NRMSE ± standard deviation is 1.172 ± 0.416 for FD-PRC with healing, 0.968 ± 0.530 without healing, and 1.003 ± 0.417 for the ESN. This small experiment does **not** show a healing or physical advantage. The two reservoirs have equal component counts but FD's state is complex and the ESN's is real. See [`RESULTS.md`](RESULTS.md) for the protocol and per-seed scores.
+
 <details><summary>Click to view baseline validation experiments (Figures 1–6)</summary>
 
 The following SVGs are tracked publication figures. The scripts write both PNG and SVG copies; the SVGs were regenerated with the leakage-free protocol, though they may differ in rendering details.
@@ -148,6 +154,7 @@ Generate the autonomous forecasting and capacity comparison:
 ```bash
 python scripts/fig8_autonomous_attractor.py
 python scripts/fig9_sensor_blackout.py
+python scripts/fig10_blind_blackout.py
 ```
 
 Alternatively, run all `fig*.py` scripts together:
@@ -174,6 +181,8 @@ The CI workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) uses 
 4. **Bounded map:** the reservoir's limit-cycle map uses `tanh` magnitudes and a time-dependent phase; the state is normalized after each step.
 
 The opt-in `FDReservoir(multi_timescale=True)` instead uses a bounded input-driven fixed-point update with block rates `gamma * geomspace(1.5, 80, n_qudits)` and a quadratic input channel. Its default `gamma=0.35` and `spectral_radius=0.95` were evaluated with the capacity and conditional Lyapunov protocols above. The original phase-driven dynamics remain the default (`multi_timescale=False`) for reproducibility; the `ReservoirConfig` flag also supports opting in. Normalization bounds the complex state, while negative conditional exponents on the tested streams are empirical observations rather than a global stability proof.
+
+`limit_cycle_feedback=0.1` optionally adds the existing bounded map to the multi-timescale target, as used in Figure 10; its default of zero preserves previous behavior. This map alone does not establish a limit-cycle attractor. Integer Fibonacci timing and phase values for steps 0–8191 and block-fold indices are precomputed, with an exact calculation fallback outside the table. On one local 6,000-step workload this reduced median `collect` time from 0.315 to 0.274 seconds for legacy mode and 0.292 to 0.261 seconds for multi-timescale mode; speed depends on the environment.
 
 For the default reservoir, `collect` returns 46 features per input: 32 folded observables, 10 input delays (including the current input), and four bilinear delay products. It standardizes each column (train-only statistics when `train_len` or `scaler` is given) and applies `tanh`. For smaller reservoirs the folded portion can have fewer than 32 columns. `FDReservoir.step` instead returns `3 * n_qudits * d` raw observables; these are not interchangeable with collected features.
 

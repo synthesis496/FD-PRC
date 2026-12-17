@@ -15,6 +15,19 @@ def _build_fibonacci_cache():
 FIB_CACHE = _build_fibonacci_cache()
 
 
+def _compute_fib_time(t_idx):
+    n = float(t_idx)
+    fib_fraction = (n * PHI) % 1.0
+    folded = (fib_fraction * PHI) % 1.0
+    gate = 1.0 if int(np.floor(n)) % 2 == 0 else PHI
+    return float(gate * (1.0 - folded) * (0.5 + fib_fraction))
+
+
+_FIB_TABLE_SIZE = 8192
+_FIB_TIMES = tuple(_compute_fib_time(i) for i in range(_FIB_TABLE_SIZE))
+_FIB_PHASES = tuple(np.exp(1j * 2.0 * np.pi * t) for t in _FIB_TIMES)
+
+
 def fibonacci_word(n, chars=("A", "B")):
     """Generate a Fibonacci word prefix of length n via A -> AB, B -> A."""
     if n < 0:
@@ -48,11 +61,14 @@ class FDReservoir:
     The bounded linear and quadratic drives share the causal Fibonacci-tap
     conditioner. ``spectral_radius`` scales the block update rates in [0, 1].
     The default False preserves the original phase-driven dynamics.
+    ``limit_cycle_feedback`` optionally mixes the bounded limit-cycle map into
+    the multi-timescale target; zero preserves the original target.
     """
 
     def __init__(self, n_qudits=8, d=4, gamma=0.35, a=-0.05, beta=PHI,
                  mu=0.0, seed=42, input_scale=0.25, spectral_radius=0.95,
-                 delay_taps=(1, 2, 3, 5, 8, 13), multi_timescale=False):
+                 delay_taps=(1, 2, 3, 5, 8, 13), multi_timescale=False,
+                 limit_cycle_feedback=0.0):
         if not isinstance(n_qudits, (int, np.integer)) or n_qudits < 1:
             raise ValueError("n_qudits must be a positive integer")
         if not isinstance(d, (int, np.integer)) or d < 1:
@@ -67,6 +83,10 @@ class FDReservoir:
             raise ValueError("input_scale must be finite and non-negative")
         if not np.isfinite(spectral_radius) or not 0 <= spectral_radius <= 1:
             raise ValueError("spectral_radius must be finite and between 0 and 1")
+        if not np.isfinite(limit_cycle_feedback) or not 0 <= limit_cycle_feedback <= 1:
+            raise ValueError("limit_cycle_feedback must be finite and in [0, 1]")
+        if limit_cycle_feedback and not multi_timescale:
+            raise ValueError("limit_cycle_feedback requires multi_timescale=True")
         taps = tuple(int(tap) for tap in delay_taps)
         if any(tap < 1 for tap in taps):
             raise ValueError("delay_taps must contain positive integers")
@@ -81,6 +101,7 @@ class FDReservoir:
         self.input_scale = float(input_scale)
         self.spectral_radius = float(spectral_radius)
         self.multi_timescale = bool(multi_timescale)
+        self.limit_cycle_feedback = float(limit_cycle_feedback)
         self.block_gammas = (
             self.gamma * np.geomspace(1.5, 80.0, self.n)
             if self.multi_timescale else np.full(self.n, self.gamma)
@@ -90,6 +111,9 @@ class FDReservoir:
         self._input_mean = 0.0
         self._input_m2 = 0.0
         self._input_history = []
+        indices = np.arange(self.dim)
+        starts = (indices // self.d) * self.d
+        self._fold_indices = starts + self.d - 1 - (indices - starts)
 
         rng = np.random.default_rng(seed)
         self.w_in = (rng.standard_normal(self.dim) + 1j * rng.standard_normal(self.dim)) * 0.5
@@ -125,14 +149,9 @@ class FDReservoir:
 
     def _fib_time(self, t_idx):
         """Quasi-periodic Fibonacci-word timing with golden-ratio folding."""
-        n = float(t_idx)
-        fib_fraction = (n * PHI) % 1.0
-        folded = (fib_fraction * PHI) % 1.0
-        integer_position = int(np.floor(n))
-        word_index = integer_position % 2
-        gate = 1.0 if word_index == 0 else PHI
-        t_fib_word = gate * (1.0 - folded)
-        return float(t_fib_word * (0.5 + fib_fraction))
+        if isinstance(t_idx, (int, np.integer)) and 0 <= t_idx < _FIB_TABLE_SIZE:
+            return _FIB_TIMES[t_idx]
+        return _compute_fib_time(t_idx)
 
     def _mirror_op(self, s):
         """M S(x) = C - S(-x), represented by the configured mirror center."""
@@ -141,10 +160,13 @@ class FDReservoir:
     def _dimensional_fold(self, s):
         """Fold |k> tensor |N-k> structure within each QuDit block."""
         folded = np.asarray(s, dtype=complex).copy()
-        indices = np.arange(folded.size)
-        starts = (indices // self.d) * self.d
-        sizes = np.minimum(self.d, folded.size - starts)
-        mirror_indices = starts + sizes - 1 - (indices - starts)
+        if folded.size == self.dim:
+            mirror_indices = self._fold_indices
+        else:
+            indices = np.arange(folded.size)
+            starts = (indices // self.d) * self.d
+            sizes = np.minimum(self.d, folded.size - starts)
+            mirror_indices = starts + sizes - 1 - (indices - starts)
         return 0.5 * (folded + folded[mirror_indices])
 
     def _structural_cancel(self, s):
@@ -179,11 +201,20 @@ class FDReservoir:
             target = self._reference + (
                 self.w_in * drive + 2.0 * self._quadratic_input_weights * drive**2
             ) / np.sqrt(self.dim)
+            if self.limit_cycle_feedback:
+                target = target + self.limit_cycle_feedback * self._limit_cycle_map(
+                    self.psi, t_sim
+                )
             rate = self.spectral_radius * -np.expm1(-self.block_gammas * dt)
             rate = np.repeat(rate, self.d)
             self.psi = (1.0 - rate) * self.psi + rate * target
         else:
-            drive = conditioned_u * self.w_in * np.exp(1j * 2.0 * np.pi * t_sim)
+            if (isinstance(t_idx, (int, np.integer)) and 0 <= t_idx < _FIB_TABLE_SIZE
+                    and t_sim == _FIB_TIMES[t_idx]):
+                phase = _FIB_PHASES[t_idx]
+            else:
+                phase = np.exp(1j * 2.0 * np.pi * t_sim)
+            drive = conditioned_u * self.w_in * phase
             m_op = self._mirror_op(self.psi)
             d_psi = -1j * dt * (t_sim * m_op * self.psi) + drive
             psi_bound = self._limit_cycle_map(self.psi + d_psi, t_sim)

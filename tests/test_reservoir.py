@@ -112,3 +112,104 @@ def test_multitimescale_is_opt_in_and_zero_gamma_freezes_state():
 def test_invalid_multitimescale_configuration_is_rejected(kwargs):
     with pytest.raises(ValueError):
         FDReservoir(**kwargs)
+
+
+class _OriginalReservoir(FDReservoir):
+    """Reference implementation of the pre-optimization state update."""
+
+    def _fib_time(self, t_idx):
+        n = float(t_idx)
+        fraction = (n * PHI) % 1.0
+        folded = (fraction * PHI) % 1.0
+        gate = 1.0 if int(np.floor(n)) % 2 == 0 else PHI
+        return float(gate * (1.0 - folded) * (0.5 + fraction))
+
+    def _dimensional_fold(self, s):
+        folded = np.asarray(s, dtype=complex).copy()
+        indices = np.arange(folded.size)
+        starts = (indices // self.d) * self.d
+        sizes = np.minimum(self.d, folded.size - starts)
+        return 0.5 * (folded + folded[starts + sizes - 1 - (indices - starts)])
+
+    def step(self, u, t_idx, dt=0.1, heal=None):
+        from fdprc.reservoir import IDENTITY_HEAL
+
+        if heal is None:
+            heal = IDENTITY_HEAL
+        t_sim = self._fib_time(t_idx)
+        conditioned_u = self._condition_input(u) * self.input_scale
+        if self.multi_timescale:
+            drive = np.tanh(conditioned_u)
+            target = self._reference + (
+                self.w_in * drive + 2.0 * self._quadratic_input_weights * drive**2
+            ) / np.sqrt(self.dim)
+            rate = self.spectral_radius * -np.expm1(-self.block_gammas * dt)
+            rate = np.repeat(rate, self.d)
+            self.psi = (1.0 - rate) * self.psi + rate * target
+        else:
+            drive = conditioned_u * self.w_in * np.exp(1j * 2.0 * np.pi * t_sim)
+            d_psi = -1j * dt * (t_sim * self._mirror_op(self.psi) * self.psi) + drive
+            psi_cand = self.mu - self._limit_cycle_map(self.psi + d_psi, t_sim)
+            leak = np.exp(-self.gamma * dt) * self.spectral_radius
+            self.psi = (1.0 - leak) * self.psi + leak * psi_cand
+        norm = np.linalg.norm(self.psi)
+        self.psi = self.psi / norm if norm > 1e-12 else np.ones_like(self.psi) / np.sqrt(self.dim)
+        self.psi = heal.apply(self.psi, t_idx)
+        norm = np.linalg.norm(self.psi)
+        if not np.isfinite(norm) or norm <= 1e-12:
+            self.psi = np.ones_like(self.psi) / np.sqrt(self.dim)
+        else:
+            self.psi = self.psi / norm
+        return self.observables()
+
+
+@pytest.mark.parametrize("multi_timescale", [False, True])
+@pytest.mark.parametrize("healing", [False, True])
+def test_optimized_steps_match_original_exactly(multi_timescale, healing):
+    options = dict(seed=19, n_qudits=3, d=3, multi_timescale=multi_timescale)
+    original, optimized = _OriginalReservoir(**options), FDReservoir(**options)
+    heal_original = HealingLayer(original.psi) if healing else None
+    heal_optimized = HealingLayer(optimized.psi) if healing else None
+    indices = list(range(80)) + [-1, 0.5, 8191, 8192, 10000, np.int64(5)]
+    for index, value in zip(indices, np.random.default_rng(5).normal(size=len(indices))):
+        kwargs = {"dt": 0.05} if index == 40 else {}
+        if healing:
+            expected = original.step(value, index, heal=heal_original, **kwargs)
+            actual = optimized.step(value, index, heal=heal_optimized, **kwargs)
+        else:
+            expected = original.step(value, index, **kwargs)
+            actual = optimized.step(value, index, **kwargs)
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(optimized.psi, original.psi)
+    np.testing.assert_array_equal(
+        optimized._dimensional_fold(np.arange(7)),
+        original._dimensional_fold(np.arange(7)),
+    )
+
+
+@pytest.mark.parametrize("multi_timescale", [False, True])
+def test_optimized_collect_matches_original_exactly(multi_timescale):
+    from fdprc.data import collect
+
+    options = dict(seed=4, multi_timescale=multi_timescale)
+    signal = np.random.default_rng(4).normal(size=100)
+    expected = collect(_OriginalReservoir(**options), signal, train_len=60)
+    actual = collect(FDReservoir(**options), signal, train_len=60)
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_multitimescale_limit_cycle_feedback_is_explicit_and_bounded():
+    reservoir = FDReservoir(seed=4, multi_timescale=True, limit_cycle_feedback=0.1)
+    without = FDReservoir(seed=4, multi_timescale=True)
+    no_map = FDNoLimitCycle(seed=4, multi_timescale=True, limit_cycle_feedback=0.1)
+    for i, value in enumerate(np.linspace(-1, 1, 30)):
+        reservoir.step(value, i)
+        without.step(value, i)
+        no_map.step(value, i)
+        assert np.linalg.norm(reservoir.psi) == pytest.approx(1.0)
+    assert not np.allclose(reservoir.psi, without.psi)
+    assert not np.allclose(reservoir.psi, no_map.psi)
+    with pytest.raises(ValueError, match="requires multi_timescale"):
+        FDReservoir(limit_cycle_feedback=0.1)
+    with pytest.raises(ValueError, match="limit_cycle_feedback"):
+        FDReservoir(multi_timescale=True, limit_cycle_feedback=1.1)

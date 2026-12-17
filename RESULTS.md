@@ -41,3 +41,20 @@ Post-blackout NRMSE covers the 200 targets following the first clean input; its 
 | Standard ESN | 0.149 | 0.217 | 20 steps |
 
 These are single-seed results, not evidence that healing alone caused the difference or that the comparison generalizes.
+
+## Blind 25-step sensor blackout
+
+`scripts/fig10_blind_blackout.py` evaluates five seeded, shifted windows of a simulated Mackey–Glass trajectory. Each has sensor noise with standard deviation 0.02 and three seeded-sign amplitude-5 impulses before the outage. The sensor is zeroed for 25 steps; the outage is assumed **known**, and each estimator substitutes its own previous prediction for the missing measurement. Neither model receives ground-truth labels or blackout measurements during rollout. Ridge readouts and feature scalers are fitted once on the same initial 700 noisy observations, before the impulses, and remain frozen.
+
+NRMSE is the blackout RMSE against the unperturbed signal divided by the training sensor's standard deviation. FD-PRC uses 32 complex components, `multi_timescale=True`, and `limit_cycle_feedback=0.1`; its ablation only disables healing. The ESN has 32 real components, so equal component counts do not imply equal real degrees of freedom. All estimators receive identical observations and use the same readout and feedback protocol.
+
+| Seed | FD-PRC + healing | FD-PRC without healing | ESN |
+|---:|---:|---:|---:|
+| 3 | 1.103 | 1.113 | 0.285 |
+| 11 | 1.802 | 1.798 | 1.514 |
+| 21 | 0.959 | 0.267 | 0.987 |
+| 42 | 1.421 | 1.117 | 1.295 |
+| 99 | 0.573 | 0.543 | 0.933 |
+| Mean ± population SD | **1.172 ± 0.416** | **0.968 ± 0.530** | **1.003 ± 0.417** |
+
+This small simulated experiment does not demonstrate a healing or physical-hardware advantage; the healing configuration had higher mean error than both alternatives. The bounded map used for feedback is not by itself proof of a limit-cycle attractor.
