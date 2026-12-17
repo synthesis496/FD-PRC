@@ -4,18 +4,34 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fdprc"
-version = "0.1.0"
+version = "2.0.0"
 description = "Fibonacci-Dissipative Physical Reservoir Computing"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "AGPL-3.0-or-later" }
+authors = [
+    { name = "Chutiphong Bunloed" },
+]
+keywords = [
+    "reservoir-computing",
+    "physical-reservoir-computing",
+    "dynamical-systems",
+    "neuromorphic-computing",
+    "nonlinear-dynamics",
+    "quantum-computing",
+]
 dependencies = [
     "numpy>=1.24",
     "matplotlib>=3.7",
 ]
 
+[project.urls]
+Homepage = "https://github.com/synthesis496/FD-PRC"
+Repository = "https://github.com/synthesis496/FD-PRC"
+DOI = "https://doi.org/10.5281/zenodo.24509031"
+
 [project.optional-dependencies]
-dev = ["pytest>=7.4"]
+dev = ["pytest>=7.4", "pillow>=10.0"]
 demo = ["streamlit>=1.30"]
 
 [tool.setuptools]
