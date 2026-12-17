@@ -108,7 +108,8 @@ def _apply_ufold_mirror_compression(states, target_dim=32):
     return folded
 
 
-def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None):
+def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
+            standardize=True):
     """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
 
     Produces a tight 46-dimensional feature representation:
@@ -126,6 +127,8 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None):
     """
     if scaler is not None and train_len is not None:
         raise ValueError("pass either scaler or train_len, not both")
+    if not standardize and (scaler is not None or train_len is not None):
+        raise ValueError("scaler and train_len require standardize=True")
     inputs = np.asarray(u_series, dtype=float)
     if inputs.ndim != 1 or not np.isfinite(inputs).all():
         raise ValueError("u_series must be a finite one-dimensional sequence")
@@ -150,6 +153,8 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None):
     ])
 
     raw = np.column_stack((folded_states, input_features, cross_features))
+    if not standardize:
+        return raw
     if scaler is not None:
         return scaler.transform(raw)
     if train_len is None:

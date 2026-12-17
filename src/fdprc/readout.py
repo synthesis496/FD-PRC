@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import numpy as np
 
 
@@ -107,6 +109,62 @@ def recovery_time(err_series, baseline_err, tol=0.1):
         raise ValueError("tol must be finite and non-negative")
     indices = np.flatnonzero(errors <= baseline_err * (1 + tol))
     return int(indices[0]) if indices.size else len(errors)
+
+
+def autonomous_predict(reservoir, readout, seed_signal, steps, heal=None,
+                       scaler=None):
+    """Generate a closed-loop rollout by feeding predictions back as inputs.
+
+    The reservoir is deep-copied, so its state is not changed. Its collected
+    feature layout matches :func:`fdprc.data.collect`; if the readout was
+    trained on standardized collected features, pass the fitted
+    ``FeatureScaler`` used at training time. ``steps`` counts generated
+    future samples (the returned array excludes the seed).
+    """
+    from .data import FeatureScaler, _apply_ufold_mirror_compression
+    from .reservoir import IDENTITY_HEAL
+
+    seed = np.asarray(seed_signal, dtype=float)
+    if seed.ndim != 1 or seed.size == 0 or not np.isfinite(seed).all():
+        raise ValueError("seed_signal must be a non-empty finite one-dimensional sequence")
+    if not isinstance(steps, (int, np.integer)) or steps < 0:
+        raise ValueError("steps must be a non-negative integer")
+    if scaler is not None and not isinstance(scaler, FeatureScaler):
+        raise TypeError("scaler must be a fitted FeatureScaler")
+    if steps == 0:
+        return np.empty(0, dtype=float)
+
+    instance = deepcopy(reservoir)
+    healing = IDENTITY_HEAL if heal is None else heal
+    history = []
+    feature = None
+
+    def make_feature(value, index):
+        observations = instance.step(float(value), index, heal=healing)
+        history.append(float(value))
+        folded = _apply_ufold_mirror_compression(
+            np.asarray(observations, dtype=float).reshape(1, -1), target_dim=32
+        )[0]
+        delays = np.zeros(10, dtype=float)
+        for delay in range(10):
+            if len(history) > delay:
+                delays[delay] = history[-1 - delay]
+        products = np.asarray([
+            delays[0] * delays[delay] for delay in (1, 3, 5, 9)
+        ])
+        raw = np.concatenate((folded, delays, products)).reshape(1, -1)
+        return scaler.transform(raw) if scaler is not None else raw
+
+    for index, value in enumerate(seed):
+        feature = make_feature(value, index)
+    predictions = np.empty(steps, dtype=float)
+    for offset in range(steps):
+        prediction = np.asarray(readout.predict(feature), dtype=float).reshape(-1)
+        if prediction.size != 1 or not np.isfinite(prediction[0]):
+            raise ValueError("readout must return one finite scalar prediction")
+        predictions[offset] = prediction[0]
+        feature = make_feature(prediction[0], seed.size + offset)
+    return predictions
 
 
 class RidgeReadout:

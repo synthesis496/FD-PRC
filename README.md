@@ -41,6 +41,14 @@ The table reproduces the latest checked-in [`RESULTS.md`](RESULTS.md). Values ar
 
 Evaluation is strictly causal: `collect(..., train_len=n)` fits feature standardization (mean/std) on the training rows only and applies it to the test rows; the ESN features use the same train-only `FeatureScaler`. Both zero-shot readouts use an identical seeded random projection (no layout-specific column), so the comparison is symmetric. Under this protocol the zero-shot readout is not competitive for FD-PRC; the earlier zero-shot advantage came from leakage and from selecting the current-input column. `RESULTS.md` records the regeneration time.
 
+### Figure 8: Autonomous Forecasting & Memory Capacity
+
+![Closed-loop Lorenz-63 forecasting and held-out memory capacities](docs/figures/fig8_autonomous_attractor.svg)
+
+`fig8_autonomous_attractor.py` fits one-step readouts to the Lorenz-63 x-component and then recursively feeds each prediction back as the next input. Its linear and quadratic memory-capacity curves are held-out squared correlations from i.i.d. Gaussian inputs and reservoir observables, with equal reservoir state dimensions for FD-PRC and the Standard ESN.
+
+The public `compute_lyapunov_exponent` estimates the largest conditional exponent by perturbing and renormalizing paired trajectories; `verify_echo_state_property` reports convergence of two initial states under a shared input; `compute_memory_capacity` returns held-out per-lag linear/quadratic capacities and totals. `autonomous_predict` returns a future-only rollout without modifying the supplied reservoir. If the readout was fitted on standardized `collect` features, pass the same fitted `FeatureScaler` to `autonomous_predict`.
+
 <details><summary>Click to view baseline validation experiments (Figures 1–6)</summary>
 
 The following SVGs are tracked publication figures. The scripts write both PNG and SVG copies; the SVGs were regenerated with the leakage-free protocol, though they may differ in rendering details.
@@ -129,6 +137,12 @@ python scripts/fig5_trajectory.py
 python scripts/fig6_readout_compare.py
 ```
 
+Generate the autonomous forecasting and capacity comparison:
+
+```bash
+python scripts/fig8_autonomous_attractor.py
+```
+
 Alternatively, run all six baseline scripts together:
 
 ```bash
@@ -154,7 +168,7 @@ The CI workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) uses 
 
 For the default reservoir, `collect` returns 46 features per input: 32 folded observables, 10 input delays (including the current input), and four bilinear delay products. It standardizes each column (train-only statistics when `train_len` or `scaler` is given) and applies `tanh`. For smaller reservoirs the folded portion can have fewer than 32 columns. `FDReservoir.step` instead returns `3 * n_qudits * d` raw observables; these are not interchangeable with collected features.
 
-The public API exports `FDNoFib`, `FDNoMirror`, and `FDNoLimitCycle` ablations; `sine_signal`, `mackey_glass`, and `narma10` generators; `RidgeReadout`, `HebbianReadout`, and `ZeroShotReadout`; and `rmse`, `mae`, `r2`, and `recovery_time` metrics. `ExperimentConfig` and `build_reservoir`, `build_healing`, and `build_readout` provide configuration-based construction. Note that `ReservoirConfig` defaults (`gamma=0.15`, `beta=0.4`) differ from direct `FDReservoir` defaults (`gamma=0.35`, `beta=PHI`). `build_readout` returns a ridge fitting function, not a readout instance.
+The public API exports `FDNoFib`, `FDNoMirror`, and `FDNoLimitCycle` ablations; `sine_signal`, `mackey_glass`, and `narma10` generators; `RidgeReadout`, `HebbianReadout`, and `ZeroShotReadout`; and `rmse`, `mae`, `r2`, `recovery_time`, `compute_lyapunov_exponent`, `compute_memory_capacity`, `verify_echo_state_property`, and `autonomous_predict`. `ExperimentConfig` and `build_reservoir`, `build_healing`, and `build_readout` provide configuration-based construction. Note that `ReservoirConfig` defaults (`gamma=0.15`, `beta=0.4`) differ from direct `FDReservoir` defaults (`gamma=0.35`, `beta=PHI`). `build_readout` returns a ridge fitting function, not a readout instance.
 
 ## Citation
 
