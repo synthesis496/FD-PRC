@@ -40,7 +40,7 @@ def denoise(observed, clean, train_len=1000):
             or not 1 <= train_len < len(clean)):
         raise ValueError("signals must match and train_len must leave a held-out split")
     reservoir = FDReservoir(seed=42, multi_timescale=True)
-    healing = HealingLayer(reservoir.psi, adaptive=True)
+    healing = HealingLayer(reservoir.psi, adaptive=True, anomaly_threshold=8.0)
     raw = collect(reservoir, observed, heal=healing, standardize=False)
     scaler = FeatureScaler().fit(raw[:train_len])
     features = scaler.transform(raw)

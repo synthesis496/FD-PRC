@@ -50,19 +50,19 @@ NRMSE is the blackout RMSE against the unperturbed signal divided by the trainin
 
 | Seed | FD-PRC + adaptive healing | FD-PRC without healing | ESN |
 |---:|---:|---:|---:|
-| 3 | 1.113 | 1.113 | 0.285 |
-| 11 | 1.798 | 1.798 | 1.514 |
-| 21 | 0.267 | 0.267 | 0.987 |
-| 42 | 1.117 | 1.117 | 1.295 |
-| 99 | 0.548 | 0.543 | 0.933 |
-| Mean ± population SD | **0.969 ± 0.529** | **0.968 ± 0.530** | **1.003 ± 0.417** |
+| 3 | 1.015 | 1.113 | 0.285 |
+| 11 | 1.610 | 1.798 | 1.514 |
+| 21 | 0.441 | 0.267 | 0.987 |
+| 42 | 0.180 | 1.117 | 1.295 |
+| 99 | 0.403 | 0.543 | 0.933 |
+| Mean ± population SD | **0.730 ± 0.519** | **0.968 ± 0.530** | **1.003 ± 0.417** |
 
-The input gate detects all 15 injected impulses across the five trials. This small simulated experiment does not demonstrate a healing or physical-hardware advantage: adaptive and no-healing scores are nearly identical. The bounded map used for feedback is not by itself proof of a limit-cycle attractor.
+The input gate detects all 15 injected impulses across the five trials. The healed mean improves in this small simulation, but not every individual trial improves; this is not evidence of a general or physical-hardware advantage. The bounded map used for feedback is not by itself proof of a limit-cycle attractor.
 
 ## Adaptive shock recovery
 
-Figure 3 uses a single noisy sine sequence and a +15 input impulse 20 steps after the split. The input gate detects the impulse. Using the same ridge protocol, mean absolute prediction error over the first 20 plotted steps starting at the shock is 0.1234 without healing and 0.1262 with adaptive healing; no improvement is observed. Raw input delays and the reservoir input conditioner still receive the impulse.
+Figure 3 uses a single noisy sine sequence and a +15 input impulse 20 steps after the split. The input gate detects the impulse and substitutes the last accepted input in both delay paths. Using the same ridge protocol, mean absolute prediction error over the first 20 predictions starting at the shock is 0.1234 without healing and 0.0924 with adaptive healing. This single-sequence result does not establish a general advantage.
 
 ## Synthetic ECG illustration
 
-`examples/ecg_denoising.py` generates a synthetic P-QRS-T-like waveform at 100 Hz with sinusoidal baseline wander, Gaussian noise and four signed motion spikes in the held-out portion. A multi-timescale FD reservoir and adaptive healer process the stream; the scaler and supervised one-pass Hebbian readout fit only the first 1,000 paired clean/noisy samples. Readout weights are frozen during evaluation. For seed 42, held-out RMSE is 0.1275 for the corrupted input and 0.1062 for the prediction (arbitrary amplitude units). The input gate fires 79 times across the stream, including normal waveform excursions, so it is not a validated artifact detector. This is a single synthetic, nonclinical illustration, not evidence of real-world or medical performance.
+`examples/ecg_denoising.py` generates a synthetic P-QRS-T-like waveform at 100 Hz with sinusoidal baseline wander, Gaussian noise and four signed motion spikes in the held-out portion. A multi-timescale FD reservoir and adaptive healer process the stream; the scaler and supervised one-pass Hebbian readout fit only the first 1,000 paired clean/noisy samples. Readout weights are frozen during evaluation. For seed 42, held-out RMSE is 0.1275 for the corrupted input and 0.1016 for the prediction (arbitrary amplitude units). The gate threshold of 8 is tuned for this illustration; it fires 12 times across the stream, including normal waveform excursions, so it is not a validated artifact detector. This is a single synthetic, nonclinical illustration, not evidence of real-world or medical performance.

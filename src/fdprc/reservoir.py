@@ -111,6 +111,7 @@ class FDReservoir:
         self._input_mean = 0.0
         self._input_m2 = 0.0
         self._input_history = []
+        self.last_input_value = None
         indices = np.arange(self.dim)
         starts = (indices // self.d) * self.d
         self._fold_indices = starts + self.d - 1 - (indices - starts)
@@ -195,7 +196,10 @@ class FDReservoir:
         if not np.isfinite(dt) or dt < 0:
             raise ValueError("dt must be finite and non-negative")
         t_sim = self._fib_time(t_idx)
-        conditioned_u = self._condition_input(u) * self.input_scale
+        prepare_input = getattr(heal, "prepare_input", None)
+        accepted_u = prepare_input(u, t_idx) if prepare_input is not None else u
+        conditioned_u = self._condition_input(accepted_u) * self.input_scale
+        self.last_input_value = float(accepted_u)
         if self.multi_timescale:
             drive = np.tanh(conditioned_u)
             target = self._reference + (

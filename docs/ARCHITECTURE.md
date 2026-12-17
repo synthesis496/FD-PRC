@@ -10,7 +10,8 @@ state property for every input, or clinical utility.
 At each step it standardizes the input using causal Welford running moments,
 clips the standardized value to [-5, 5], and averages it with available
 delayed values at taps `(1, 2, 3, 5, 8, 13)` using weights `1, 1/2, 1/3, ...`.
-This conditioner includes the current sample and does not exclude anomalies.
+This conditioner includes the current accepted sample. Adaptive healing screens
+the raw sample first and substitutes the last accepted value for input outliers.
 The bounded input drive is scaled by `input_scale`.
 
 For integer `t`, let `phi=(1+sqrt(5))/2`, `f=(t*phi) mod 1`, and
@@ -48,11 +49,13 @@ weight is initially `1/count`, then `0.05*(0.5+0.5*fib_time/phi)`.
 Flagged input values are excluded from input statistics; on either trigger,
 state statistics and reference are not updated. With standardized excess
 `e`, the state is normalized after interpolation toward `psi_ref` with
-strength `1-exp(-gamma_heal*e)`. The gate is heuristic, can flag legitimate
-waveforms, and does not remove anomalies from the reservoir's input
-conditioner or from explicit input-delay features.
+strength `1-exp(-gamma_heal*e)`. The input gate is heuristic and can flag
+legitimate waveforms. Detected input outliers are replaced by the last accepted
+value in both the reservoir conditioner and explicit input-delay features;
+state-only anomalies do not imply that the input itself is corrupt.
 
-Healing is applied after the reservoir update. `apply(psi, t)` remains
+Input screening is performed before the reservoir update; state healing is
+applied afterward. `apply(psi, t)` remains
 available for state-only use and custom two-argument healers remain supported.
 `apply_with_input(psi, t, u)` adds raw-input screening. For known outages,
 `autonomous_predict(..., heal_during_rollout=False)` applies healing to the

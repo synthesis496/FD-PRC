@@ -124,6 +124,10 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     - ``train_len``: statistics are fit on the first ``train_len`` rows only
       and applied to every row (leakage-free).
     - neither: statistics use the whole sequence (legacy, not leakage-free).
+
+    With adaptive healing, detected input anomalies are replaced by the last
+    accepted input in both the reservoir conditioner and explicit delay terms.
+    No input anomalies are detected during the healing warmup.
     """
     if scaler is not None and train_len is not None:
         raise ValueError("pass either scaler or train_len, not both")
@@ -135,16 +139,21 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     if inputs.size == 0:
         return np.empty((0, 0), dtype=float)
 
-    states = np.asarray([fd.step(float(u), i, heal=heal)
-                         for i, u in enumerate(inputs)], dtype=float)
+    states = []
+    accepted_inputs = np.empty_like(inputs)
+    for i, u in enumerate(inputs):
+        states.append(fd.step(float(u), i, heal=heal))
+        accepted = getattr(fd, "last_input_value", None)
+        accepted_inputs[i] = u if accepted is None else accepted
+    states = np.asarray(states, dtype=float)
     folded_states = _apply_ufold_mirror_compression(states, target_dim=32)
 
     input_features = np.zeros((len(inputs), len(_INPUT_DELAYS)), dtype=float)
     for column, delay in enumerate(_INPUT_DELAYS):
         if delay == 0:
-            input_features[:, column] = inputs
+            input_features[:, column] = accepted_inputs
         elif delay < len(inputs):
-            input_features[delay:, column] = inputs[:-delay]
+            input_features[delay:, column] = accepted_inputs[:-delay]
 
     # Bilinear Fibonacci cross-couplings for nonlinear memory tasks (e.g. NARMA-10)
     fib_pairs = ((0, 1), (0, 3), (0, 5), (0, 9))

@@ -11,10 +11,10 @@ The animation is one seeded Mackey–Glass example. Both models receive the same
 
 ## Benchmark highlights
 
-* **Blind blackout:** Over five seeded 25-step known outages, mean blackout NRMSE ± population SD is **0.969 ± 0.529** with adaptive healing, **0.968 ± 0.530** without healing, and **1.003 ± 0.417** for a standard ESN. The input gate detects all 15 injected impulses, but this experiment does not show a healing advantage. No targets or measurements are supplied during the outage; feedback is autonomous and healing is paused.
-* **Shock recovery:** In Figure 3, the input gate detects a +15 impulse, but first-20-step MAE is 0.1262 with adaptive healing versus 0.1234 without it. Explicit input-delay features still contain the impulse.
+* **Blind blackout:** Over five seeded 25-step known outages, mean blackout NRMSE ± population SD is **0.730 ± 0.519** with adaptive healing, **0.968 ± 0.530** without healing, and **1.003 ± 0.417** for a standard ESN. The input gate detects all 15 injected impulses. No targets or measurements are supplied during the outage; feedback is autonomous and healing is paused.
+* **Shock recovery:** In Figure 3, the input gate detects a +15 impulse; first-20-step MAE is 0.0924 with adaptive healing versus 0.1234 without it. This is one simulated sequence.
 * **Memory:** On the Figure 8 seed, opt-in multi-timescale FD linear/quadratic capacities are 2.623/0.923, versus 0.047/0.067 for legacy FD and 9.724/3.480 for the ESN. Equal component counts do not imply equal real degrees of freedom: FD states are complex.
-* **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.1062 for the FD prediction versus 0.1275 for the corrupted input. The readout is trained on paired clean/noisy samples and then frozen. The gate also flags many normal waveform excursions; it is not a validated artifact detector.
+* **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.1016 for the FD prediction versus 0.1275 for the corrupted input. The readout is trained on paired clean/noisy samples and then frozen. The gate threshold is tuned for this illustration and can also flag normal waveform excursions; it is not a validated artifact detector.
 
 ![Blind blackout forecast comparison](docs/figures/fig10_blind_blackout.svg)
 
@@ -43,7 +43,7 @@ predictions = readout.predict(features[split:-1])
 print(rmse(signal[split + 1:], predictions))
 ```
 
-Feature row `t` predicts signal `t+1`. Pass `train_len` or a previously fitted `FeatureScaler` for train-only standardization; omitting both retains legacy whole-stream scaling and leaks test statistics. Adaptive healing screens raw input and state innovations after warmup, but does not remove anomalies from raw delay features or the input conditioner.
+Feature row `t` predicts signal `t+1`. Pass `train_len` or a previously fitted `FeatureScaler` for train-only standardization; omitting both retains legacy whole-stream scaling and leaks test statistics. After warmup, adaptive healing replaces detected input anomalies with the last accepted input before updating the conditioner and delay features.
 
 ## Interactive demo
 
