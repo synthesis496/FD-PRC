@@ -1,7 +1,7 @@
 # Fibonacci-Dissipative Physical Reservoir Computing (FD-PRC)
 
 [![CI](https://github.com/synthesis496/FD-PRC/actions/workflows/test.yml/badge.svg)](https://github.com/synthesis496/FD-PRC/actions/workflows/test.yml)
-[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24522923-blue)](https://doi.org/10.5281/zenodo.24522923)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24509031-blue)](https://doi.org/10.5281/zenodo.24509031)
 
 FD-PRC is a numerical reservoir-computing framework combining Fibonacci-inspired timing, dissipative dynamics, mirror folding and optional anomaly-gated healing. It simulates a reservoir; it does not interface with physical hardware.
 
@@ -54,6 +54,21 @@ streamlit run examples/streamlit_app.py
 
 Choose a signal, noise, shock and reservoir settings, then explore predictions, recovery errors and state trajectories.
 
+## Repository Layout
+
+```text
+.
+|-- src/fdprc/           Reservoir, healing, readout, dynamics, and demo modules
+|-- scripts/             Reproducibility and figure generation
+|-- examples/
+|   |-- streamlit_app.py Interactive demo
+|   `-- ecg_denoising.py Synthetic ECG example
+|-- docs/
+|   |-- ARCHITECTURE.md  Mathematical formulation and API notes
+|   `-- figures/         Generated figures and animation
+`-- tests/               Unit and script tests
+```
+
 ## Reproduce
 
 ```bash
@@ -74,9 +89,10 @@ python -m pytest -q
 @software{bunloed_fdprc,
   author = {Bunloed, Chutiphong},
   title = {Fibonacci-Dissipative Physical Reservoir Computing (FD-PRC)},
-  version = {v1.2.0},
-  doi = {10.5281/zenodo.24522923},
-  url = {https://doi.org/10.5281/zenodo.24522923}
+  version = {v2.0.0},
+  doi = {10.5281/zenodo.24509031},
+  url = {https://doi.org/10.5281/zenodo.24509031},
+  orcid = {https://orcid.org/0009-0003-4295-7521}
 }
 ```
 
