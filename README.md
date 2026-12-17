@@ -88,15 +88,19 @@ python examples/quantum_benchmark.py
 
 ## C99 streaming export
 
-The exporter targets a fresh, 32-component, complex multi-timescale `FDReservoir` without limit-cycle feedback, a fresh adaptive `HealingLayer`, and a fitted 46-feature `FeatureScaler` and scalar `RidgeReadout`. By default it uses the healer's local input extrapolation. Passing `forecast_readout=` (a fitted 46-feature one-step-ahead `RidgeReadout` sharing the scaler, trained with `collect(..., forecaster=(scaler, forecast))` closed-loop features) makes the C healer screen inputs against that readout's forecast from the previous step instead. `flatline_damping=0.25` blends 25% new with 75% start-of-flatline forecast during detected flatlines (use the same value in `collect`), and the 46 feature `tanh` calls use a cubic-Hermite table by default (`fast_tanh=False` restores libm). Externally supplied forecasts and the MIT-BIH template hybrid are **not** exported. Training and feature fitting must use training data only:
+The exporter targets a fresh, 32-component, complex multi-timescale `FDReservoir` without limit-cycle feedback, a fresh adaptive `HealingLayer`, and a fitted 46-feature `FeatureScaler` and scalar `RidgeReadout`. By default it uses the healer's local input extrapolation. Passing `forecast_readout=` (a fitted 46-feature one-step-ahead `RidgeReadout` sharing the scaler, trained with `collect(..., forecaster=(scaler, forecast))` closed-loop features) makes the C healer screen inputs against that readout's forecast from the previous step instead. `flatline_damping=0.25` blends 25% new with 75% start-of-flatline forecast during detected flatlines (use the same value in `collect`), and the 46 feature `tanh` calls use a cubic-Hermite table by default (`fast_tanh=False` restores libm). A positive `HealingLayer(input_step_threshold=...)` exports a fixed step-change guard active from the first input; calibrate it on training data only, before export. Externally supplied forecasts and the MIT-BIH template hybrid are **not** exported. Training and feature fitting must use training data only:
 
 ```python
 from copy import deepcopy
+import numpy as np
 from fdprc import FDReservoir, HealingLayer, FeatureScaler, RidgeReadout, collect, export_to_c, CRunner
 
 # x_train and y_train are paired training samples; use float32 inputs at inference.
+x_train = np.asarray(x_train, dtype=np.float32)
+step_threshold = np.quantile(np.abs(np.diff(x_train.astype(float))), 0.999)
 fd = FDReservoir(multi_timescale=True, complex_modes=True)
-healer = HealingLayer(fd.psi, adaptive=True, flatline_window=3)
+healer = HealingLayer(fd.psi, adaptive=True, flatline_window=3,
+                      input_step_threshold=step_threshold)
 features = collect(deepcopy(fd), x_train, heal=deepcopy(healer), standardize=False)
 scaler = FeatureScaler().fit(features)
 readout = RidgeReadout().fit(scaler.transform(features), y_train)
@@ -107,7 +111,7 @@ prediction = runner.step(0.1)
 
 For embedded use, compile `model/fdprc_model.c` with a C99 compiler and its math library, allocate `FDPRCState`, call `fdprc_init(&state)` once and `fdprc_step(&state, sample)` per sample. The generated engine does not allocate memory; it returns NaN for nonfinite inputs or invalid healed states. Input/output are `float`, while state and arithmetic use `double`; actual speed, RAM including stack, math-library behavior and flash use must be measured on the target.
 
-On one host, the ECG export used **1,352 bytes of state**; with the ridge-forecast healer, held-out RMSE fell from **0.28635** to **0.07108 mV** and flatline RMSE is 0.46916 mV (local: 0.45152), at **7.729 ms** per 10,000 samples with table `tanh` (12.561 ms with libm), versus **6.305 ms** and **0.06674 mV** for the warmed Numba ESN. It still does **not** beat the ESN's speed or held-out RMSE, and is not the more accurate template hybrid. See [measurements and limitations](RESULTS.md#c99-edge-export).
+On one host, the ECG export used **1,360 bytes of state**. Adding the step guard to the ridge-forecast model reduced held-out RMSE from **0.07108** to **0.06563 mV**; flatline RMSE was **0.46912 mV**. It took **7.557 ms** per 10,000 samples versus **6.131 ms** and **0.06674 mV** for the warmed Numba ESN. This single-record result is not the template hybrid and does not establish a general advantage. See [measurements and limitations](RESULTS.md#c99-edge-export).
 
 ## Repository Layout
 

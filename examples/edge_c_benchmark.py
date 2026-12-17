@@ -14,13 +14,13 @@ from fdprc import CRunner, FDReservoir, FeatureScaler, HealingLayer, RidgeReadou
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples"))
 sys.path.insert(0, str(ROOT / "scripts"))
-from mitbih_benchmark import corrupt, load_record
+from mitbih_benchmark import calibrate_step_threshold, corrupt, gate_scores, load_record
 from fig8_autonomous_attractor import StandardESN
 
 
 def run(output_dir):
     clean, beats, _ = load_record(offline=True)
-    observed, _, dropouts = corrupt(clean, beats, 5000)
+    observed, spikes, dropouts = corrupt(clean, beats, 5000)
     observed = observed.astype(np.float32)
     reservoir = FDReservoir(seed=42, multi_timescale=True, complex_modes=True)
     healing = HealingLayer(reservoir.psi, adaptive=True, warmup=50, flatline_window=3)
@@ -38,24 +38,32 @@ def run(output_dir):
         forecast = RidgeReadout(alpha=1.0).fit(scaler.transform(forecast_raw)[:-1], clean[1:5000])
     forecast_readout = RidgeReadout(alpha=1.0).fit(scaler.transform(forecast_raw), clean[:5000])
     damped = {"forecaster": (scaler, forecast), "flatline_damping": 0.25}
+    step_threshold = calibrate_step_threshold(observed, 5000)
+    guarded_healing = HealingLayer(reservoir.psi, adaptive=True, warmup=50, flatline_window=3,
+                                   input_step_threshold=step_threshold)
+    print(f"Training-calibrated step threshold: {step_threshold:.6f} mV")
     variants = {
-        "local extrapolation, exact tanh": (readout, {}, {"fast_tanh": False}),
+        "local extrapolation, exact tanh": (readout, {}, {"fast_tanh": False}, healing),
         "ridge forecast, exact tanh": (forecast_readout, {"forecaster": (scaler, forecast)},
-                                       {"forecast_readout": forecast, "fast_tanh": False}),
+                                       {"forecast_readout": forecast, "fast_tanh": False}, healing),
         "ridge forecast + flatline damping, exact tanh": (
             forecast_readout, damped,
-            {"forecast_readout": forecast, "flatline_damping": 0.25, "fast_tanh": False}),
+            {"forecast_readout": forecast, "flatline_damping": 0.25, "fast_tanh": False}, healing),
         "ridge forecast + flatline damping, table tanh": (
             forecast_readout, damped,
-            {"forecast_readout": forecast, "flatline_damping": 0.25}),
+            {"forecast_readout": forecast, "flatline_damping": 0.25}, healing),
+        "ridge forecast + flatline damping + step guard, table tanh": (
+            forecast_readout, damped,
+            {"forecast_readout": forecast, "flatline_damping": 0.25}, guarded_healing),
     }
-    for name, (variant_readout, options, export_options) in variants.items():
+    for name, (variant_readout, options, export_options, variant_healing) in variants.items():
         print(f"== {name} ==")
-        export_to_c(reservoir, healing, scaler, variant_readout, output_dir,
+        export_to_c(reservoir, variant_healing, scaler, variant_readout, output_dir,
                     **export_options)
         runner = CRunner(output_dir, native=True)
         start = perf_counter()
-        python_raw = collect(deepcopy(reservoir), observed, heal=deepcopy(healing),
+        python_healing = deepcopy(variant_healing)
+        python_raw = collect(deepcopy(reservoir), observed, heal=python_healing,
                              standardize=False, **options)
         python_prediction = variant_readout.predict(scaler.transform(python_raw))
         python_ms = 1000*(perf_counter() - start)
@@ -76,6 +84,13 @@ def run(output_dir):
         print(f"Maximum absolute C/Python difference: {max_difference:.9g}")
         print(f"Held-out RMSE: {heldout_rmse:.5f} mV")
         print(f"Flatline RMSE: {np.sqrt(np.mean((c_prediction[dropouts]-clean[dropouts])**2)):.5f} mV")
+        flags = np.asarray(python_healing.input_gate_history) >= 0.5
+        scores = gate_scores(flags, spikes, dropouts, beats, 5000)
+        spike_scores = gate_scores(flags & ~np.asarray(python_healing.flatline_history),
+                                   spikes, dropouts, beats, 5000)
+        print(f"Python gate spike precision: {scores['tp']}/{scores['flagged']} overall, "
+              f"{spike_scores['tp']}/{spike_scores['flagged']} excluding flatline detections; "
+              f"recall {scores['tp']}/{scores['spike_samples']}")
         if max_difference >= 1e-4:
             raise RuntimeError("C/Python equivalence threshold not met")
         if runner.state_size >= 10 * 1024:

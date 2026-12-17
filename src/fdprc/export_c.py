@@ -36,6 +36,8 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     step, matching ``collect(..., forecaster=(scaler, forecast_readout))``.
     ``flatline_damping`` (in [0, 1], requires ``forecast_readout``) blends the
     forecast with the one made at the start of a flatline, as in ``collect``.
+    A positive ``healing.input_step_threshold`` enables the same step-change
+    guard as Python from the first input; calibrate it using training data only.
     ``fast_tanh`` replaces the 46 feature ``tanh`` calls with a cubic-Hermite
     table (maximum error about 1e-7). It does not support external input
     forecasts, the ECG template model, or a previously advanced state.
@@ -49,8 +51,10 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     if (type(healing) is not HealingLayer or not healing.adaptive
             or healing.reference.shape != reservoir.psi.shape):
         raise ValueError("requires an adaptive HealingLayer matching the reservoir")
-    if healing.input_step_threshold != 0:
-        raise ValueError("input_step_threshold is not supported by the C exporter")
+    if (not np.isscalar(healing.input_step_threshold)
+            or not np.isfinite(healing.input_step_threshold)
+            or healing.input_step_threshold < 0):
+        raise ValueError("input_step_threshold must be finite and non-negative")
     if (healing._observations or healing._input_observations or healing._pending_input is not None
             or healing._accepted_inputs or healing._flatline_count
             or not np.array_equal(healing.psi_ref, healing.reference)):
@@ -95,13 +99,14 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
                    ALPHA=healing.alpha, K_GATE=healing.k,
                    STATE_THRESHOLD=healing.anomaly_threshold,
                    GAMMA_HEAL=healing.gamma_heal, FLAT_TOL=healing.flatline_tolerance,
-                   READOUT_BIAS=readout.bias)
+                   READOUT_BIAS=readout.bias, STEP_THRESHOLD=healing.input_step_threshold)
     constants += [f"#define {key} ({float(value).hex()})" for key, value in scalars.items()]
     if forecast_readout is not None:
         constants += [_array("forecast_w", forecast_readout.w),
                       f"#define FORECAST_BIAS ({float(forecast_readout.bias).hex()})"]
     constants += [f"#define FORECAST {int(forecast_readout is not None)}",
                   f"#define FAST_TANH {int(bool(fast_tanh))}",
+                  f"#define STEP_GUARD {int(healing.input_step_threshold > 0)}",
                   f"#define FLAT_DAMPING_ON {int(flatline_damping is not None)}",
                   f"#define FLAT_DAMPING ({float(flatline_damping or 0.0).hex()})"]
     if fast_tanh:

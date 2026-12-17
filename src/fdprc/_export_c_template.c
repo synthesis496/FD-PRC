@@ -97,6 +97,13 @@ float fdprc_step(FDPRCState *s, float raw_input) {
         threshold = s->input_innov_mean + K_GATE * scale;
         gate = s->input_observations >= WARMUP
             ? 1.0/(1.0 + exp(-clamp((innovation-threshold)/scale, -60.0, 60.0))) : 0.0;
+#if STEP_GUARD
+        if (t > 0) {
+            double step_gate = 1.0/(1.0 + exp(-clamp(
+                (fabs(x - s->delays[0]) - STEP_THRESHOLD)/scale, -60.0, 60.0)));
+            gate = fmin(gate, step_gate);
+        }
+#endif
         if (gate < 0.5) {
             double bounded = fmin(innovation, s->input_innov_mean + 3.0*scale);
             delta = bounded - s->input_innov_mean;

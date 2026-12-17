@@ -79,11 +79,58 @@ def test_forecast_readout_stream_matches_python(tmp_path):
         export_to_c(reservoir, healing, scaler, readout, tmp_path, forecast_readout=RidgeReadout())
 
 
+@pytest.mark.parametrize("use_forecast", [False, True])
+@pytest.mark.parametrize("flatline_window", [0, 3])
+@pytest.mark.parametrize("fast_tanh", [False, True])
+def test_step_guard_matches_python_stream_and_reset(tmp_path, use_forecast,
+                                                    flatline_window, fast_tanh):
+    if not (shutil.which("gcc") or shutil.which("clang")):
+        pytest.skip("C compiler unavailable")
+    reservoir = FDReservoir(seed=42, multi_timescale=True, complex_modes=True)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=4, k=2,
+                           flatline_window=flatline_window, input_step_threshold=0.5)
+    scaler = FeatureScaler(mean=np.zeros(46), std=np.ones(46))
+    readout = RidgeReadout()
+    readout.w = np.zeros(46)
+    readout.w[32] = 1.0
+    readout.bias = 0.0
+    forecast = RidgeReadout()
+    forecast.w = np.zeros(46)
+    forecast.bias = -0.5
+    options = {"forecaster": (scaler, forecast), "flatline_damping": 0.25} if use_forecast else {}
+    export_options = {"forecast_readout": forecast, "flatline_damping": 0.25} if use_forecast else {}
+    export_to_c(reservoir, healing, scaler, readout, tmp_path,
+                fast_tanh=fast_tanh, **export_options)
+    inputs = (0.1 + 0.06 * np.sin(np.arange(200) * 0.13)).astype(np.float32)
+    inputs[70:73] += np.array([1.0, 2.0, 1.0], dtype=np.float32)
+    inputs[120:135] = 0.0
+    python_healing = deepcopy(healing)
+    raw = collect(deepcopy(reservoir), inputs, heal=python_healing,
+                  standardize=False, **options)
+    expected = readout.predict(scaler.transform(raw))
+    runner = CRunner(tmp_path)
+    actual = runner.process(inputs)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4)
+    assert any(python_healing.input_gate_history[i] >= 0.5 for i in range(70, 73))
+    if flatline_window:
+        assert all(python_healing.flatline_history[122:135])
+    runner.reset()
+    chunks = np.concatenate((runner.process(inputs[:71]),
+                             [runner.step(inputs[71])], runner.process(inputs[72:])))
+    np.testing.assert_array_equal(chunks, actual)
+    unguarded = deepcopy(healing)
+    unguarded.input_step_threshold = 0
+    unguarded_raw = collect(deepcopy(reservoir), inputs, heal=unguarded,
+                            standardize=False, **options)
+    assert np.max(np.abs(raw[:, 32] - unguarded_raw[:, 32])) > 1e-3
+
+
 def test_export_rejects_unsupported_and_advanced_state(tmp_path):
     reservoir, healing, scaler, readout = pipeline()
-    healing.input_step_threshold = 0.5
-    with pytest.raises(ValueError, match="input_step_threshold"):
-        export_to_c(reservoir, healing, scaler, readout, tmp_path)
+    for invalid in (-0.5, np.nan, np.inf):
+        healing.input_step_threshold = invalid
+        with pytest.raises(ValueError, match="input_step_threshold"):
+            export_to_c(reservoir, healing, scaler, readout, tmp_path)
     healing.input_step_threshold = 0.0
     with pytest.raises(ValueError, match="32-component"):
         export_to_c(FDReservoir(), healing, scaler, readout, tmp_path)
@@ -98,11 +145,12 @@ def test_export_rejects_unsupported_and_advanced_state(tmp_path):
         export_to_c(reservoir, healing, scaler, readout, tmp_path)
 
 
-def test_export_is_strict_c99_and_has_no_heap_calls(tmp_path):
+@pytest.mark.parametrize("threshold", [0.0, 0.5])
+def test_export_is_strict_c99_and_has_no_heap_calls(tmp_path, threshold):
     compiler = shutil.which("gcc") or shutil.which("clang")
     if not compiler:
         pytest.skip("C compiler unavailable")
-    export_to_c(*pipeline(), tmp_path)
+    export_to_c(*pipeline(input_step_threshold=threshold), tmp_path)
     source = Path(tmp_path, "fdprc_model.c")
     subprocess.run([compiler, "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror",
                     "-c", str(source), "-o", str(tmp_path / "model.o")], check=True)
