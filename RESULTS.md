@@ -16,18 +16,21 @@ NRMSE (RMSE / test-target standard deviation; lower is better)
 
 ## Multi-timescale memory and stability
 
-The opt-in `multi_timescale=True` uses `gamma=0.35`, `spectral_radius=0.95` and 16 four-level blocks (64 complex state components). Capacity uses 2,600 Gaussian inputs, 100 washout steps, lags 1–40 and held-out squared correlations; no explicit `collect` delay features are used. The conditional Lyapunov estimate uses 1,200 Gaussian inputs with a 200-step transient. Values are per step, not a proof of global stability.
+The opt-in `multi_timescale=True` uses `gamma=0.35`, `spectral_radius=0.95` and 16 four-level blocks (64 complex state components). The additional `complex_modes=True` selects damped phase-diverse dynamics and exposes scaled real and imaginary quadratures plus power. Capacity uses 2,600 Gaussian inputs, 100 washout steps, lags 1–40 and held-out squared correlations; no explicit `collect` delay features are used. The reservoir's existing Fibonacci-tap input conditioner is used in each FD mode. The conditional Lyapunov estimate uses 1,200 Gaussian inputs with a 200-step transient. Values are per step, not a proof of global stability. Run `python scripts/fig8_autonomous_attractor.py` to reproduce this table.
 
 | Reservoir seed / input seed | Mode | Linear capacity | Quadratic capacity | Conditional Lyapunov |
 |---|---|---:|---:|---:|
 | 7 / 11 | Legacy | 0.047 | 0.067 | -0.015 |
 | 7 / 11 | Multi-timescale | 2.623 | 0.923 | -0.050 |
+| 7 / 11 | Complex modes | 32.133 | 11.237 | -0.029 |
 | 42 / 0 | Legacy | 0.057 | 0.044 | -0.013 |
 | 42 / 0 | Multi-timescale | 2.650 | 0.628 | -0.051 |
+| 42 / 0 | Complex modes | 31.696 | 10.299 | -0.029 |
 | 123 / 13 | Legacy | 0.042 | 0.061 | -0.010 |
 | 123 / 13 | Multi-timescale | 2.365 | 1.188 | -0.050 |
+| 123 / 13 | Complex modes | 32.186 | 11.540 | -0.029 |
 
-For the seed 7 / 11 protocol in Figure 8, the matched 64-real-state ESN yields linear capacity 9.724 and quadratic capacity 3.480. Equal component counts do not imply equal real degrees of freedom: FD states are complex. Multi-timescale state norms remained 1 and both initial-state trajectories converged on these three tested streams; these observations are empirical.
+For the seed 7 / 11 protocol in Figure 8, the 64-real-state ESN yields linear capacity 9.724 and quadratic capacity 3.480. The optimized FD mode uses 64 **complex** components (128 real coordinates before normalization), not 64 real states, so this is not an equal-degrees-of-freedom comparison. Both produce 192 direct readout features. For the optimized FD, the lag-40 linear squared correlation is 0.361; with `delay_taps=()` its total linear/quadratic capacities are 35.192/31.936 on this seed. State norms remained 1 and both initial-state trajectories converged on the three tested streams; these observations are empirical and the parameter choices were tuned on this benchmark.
 
 ## Simulated sensor blackout
 

@@ -13,7 +13,7 @@ The animation is one seeded Mackey–Glass example. Both models receive the same
 
 * **Blind blackout:** Over five seeded 25-step known outages, mean blackout NRMSE ± population SD is **0.728 ± 0.520** with adaptive healing, **0.968 ± 0.530** without healing, and **1.003 ± 0.417** for a standard ESN. The input gate detects all 15 injected impulses. No targets or measurements are supplied during the outage; feedback is autonomous and healing is paused.
 * **Shock recovery:** In Figure 3, the input gate detects a +15 impulse; first-20-step MAE is 0.0995 with adaptive healing versus 0.1234 without it. This is one simulated sequence.
-* **Memory:** On the Figure 8 seed, opt-in multi-timescale FD linear/quadratic capacities are 2.623/0.923, versus 0.047/0.067 for legacy FD and 9.724/3.480 for the ESN. Equal component counts do not imply equal real degrees of freedom: FD states are complex.
+* **Memory:** On the Figure 8 seed, the opt-in complex-mode FD linear/quadratic capacities are 32.133/11.237, versus 2.623/0.923 for the previous multi-timescale mode and 9.724/3.480 for the ESN. FD has 64 complex components (128 real coordinates), versus 64 real ESN states; these are not equal real degrees of freedom.
 * **Synthetic ECG:** In a single nonclinical simulation, held-out RMSE is 0.0926 for the FD prediction versus 0.1275 for the corrupted input. The innovation gate detects all four injected motion spikes with no additional normal-waveform triggers in this seed. The readout is trained on paired clean/noisy samples and then frozen; this is not a validated artifact detector.
 
 ![Blind blackout forecast comparison](docs/figures/fig10_blind_blackout.svg)

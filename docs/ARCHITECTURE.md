@@ -37,6 +37,21 @@ With `multi_timescale=True`, block rates are
 interpolates toward its target with `r_j`, and the entire state is normalized.
 Multi-timescale mode and limit-cycle feedback are opt-in.
 
+With `multi_timescale=True, complex_modes=True`, block damping rates become
+`gamma * geomspace(0.85, 2.0, n_qudits)`. Each block's deviation from the
+initial reference is multiplied by a damped complex pole: its magnitude is
+`1 - spectral_radius * (1-exp(-gamma_j*dt))` and its phase spans 0 to 3
+radians per step at `gamma=0.35`, `spectral_radius=0.95`, `dt=0.1`. The
+input-driven target deviation is added with gain
+`3 * spectral_radius * (1-exp(-gamma*dt))`, followed by normalization and
+healing. This provides distinct oscillatory memory modes with multiple decay
+rates; it adds no state components. Its direct observables concatenate the
+real part, imaginary part, and power of `sqrt(dim)*psi`, giving 3*dim real
+features. The dimension scaling compensates for unit-norm state amplitudes.
+These are separate readout features, not additional dynamical states. The
+legacy modes and their observables remain unchanged unless this option is set.
+`collect` still compresses direct observables to its usual 32 reservoir features.
+
 ## Healing and features
 
 The legacy `HealingLayer` contracts toward its initial state, with

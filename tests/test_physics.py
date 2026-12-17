@@ -28,6 +28,19 @@ def test_dissipative_evolution_keeps_state_finite_and_normalized():
     assert np.asarray(outputs).shape == (500, 3 * reservoir.dim)
 
 
+def test_complex_mode_dynamics_are_stable():
+    from fdprc.dynamics import compute_lyapunov_exponent, verify_echo_state_property
+
+    reservoir = FDReservoir(n_qudits=16, seed=7, multi_timescale=True,
+                            complex_modes=True)
+    signal = np.random.default_rng(11).standard_normal(1200)
+    result = compute_lyapunov_exponent(reservoir, signal, transient=200,
+                                       return_details=True)
+    assert result["exponent"] < 0
+    assert np.isclose(result["max_state_norm"], 1.0, atol=1e-9)
+    assert verify_echo_state_property(reservoir, signal)["converged"]
+
+
 def test_mirror_folding_is_an_involution():
     reservoir = FDReservoir(seed=42, mu=0.25)
     state = reservoir.psi.copy()

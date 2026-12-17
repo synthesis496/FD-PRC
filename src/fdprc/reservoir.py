@@ -63,12 +63,14 @@ class FDReservoir:
     The default False preserves the original phase-driven dynamics.
     ``limit_cycle_feedback`` optionally mixes the bounded limit-cycle map into
     the multi-timescale target; zero preserves the original target.
+    ``complex_modes=True`` opts into phase-diverse damped memory modes and
+    exposes the real and imaginary state quadratures and their power.
     """
 
     def __init__(self, n_qudits=8, d=4, gamma=0.35, a=-0.05, beta=PHI,
                  mu=0.0, seed=42, input_scale=0.25, spectral_radius=0.95,
                  delay_taps=(1, 2, 3, 5, 8, 13), multi_timescale=False,
-                 limit_cycle_feedback=0.0):
+                 limit_cycle_feedback=0.0, complex_modes=False):
         if not isinstance(n_qudits, (int, np.integer)) or n_qudits < 1:
             raise ValueError("n_qudits must be a positive integer")
         if not isinstance(d, (int, np.integer)) or d < 1:
@@ -77,6 +79,10 @@ class FDReservoir:
             raise ValueError("gamma must be finite and non-negative")
         if not isinstance(multi_timescale, (bool, np.bool_)):
             raise ValueError("multi_timescale must be a boolean")
+        if not isinstance(complex_modes, (bool, np.bool_)):
+            raise ValueError("complex_modes must be a boolean")
+        if complex_modes and not multi_timescale:
+            raise ValueError("complex_modes requires multi_timescale=True")
         if multi_timescale and gamma > np.finfo(float).max / 80.0:
             raise ValueError("gamma is too large for multi-timescale rates")
         if not np.isfinite(input_scale) or input_scale < 0:
@@ -101,11 +107,14 @@ class FDReservoir:
         self.input_scale = float(input_scale)
         self.spectral_radius = float(spectral_radius)
         self.multi_timescale = bool(multi_timescale)
+        self.complex_modes = bool(complex_modes)
         self.limit_cycle_feedback = float(limit_cycle_feedback)
+        rate_bounds = (0.85, 2.0) if self.complex_modes else (1.5, 80.0)
         self.block_gammas = (
-            self.gamma * np.geomspace(1.5, 80.0, self.n)
+            self.gamma * np.geomspace(*rate_bounds, self.n)
             if self.multi_timescale else np.full(self.n, self.gamma)
         )
+        self._mode_phases = np.repeat(np.linspace(0.0, 3.0, self.n), self.d)
         self.delay_taps = taps
         self._input_count = 0
         self._input_mean = 0.0
@@ -181,6 +190,9 @@ class FDReservoir:
 
     def observables(self):
         """Return finite, bounded physical observables for the current state."""
+        if self.complex_modes:
+            state = self.psi * np.sqrt(self.dim)
+            return np.concatenate((state.real, state.imag, np.abs(state) ** 2))
         canceled = self._structural_cancel(self.psi)
         canceled = self._dimensional_fold(canceled)
         amp = np.abs(canceled)
@@ -213,7 +225,15 @@ class FDReservoir:
                 )
             rate = self.spectral_radius * -np.expm1(-self.block_gammas * dt)
             rate = np.repeat(rate, self.d)
-            self.psi = (1.0 - rate) * self.psi + rate * target
+            if self.complex_modes:
+                phase = (self._mode_phases * dt * self.gamma
+                         * self.spectral_radius / (0.035 * 0.95))
+                pole = (1.0 - rate) * np.exp(1j * phase)
+                input_gain = 3.0 * self.spectral_radius * -np.expm1(-self.gamma * dt)
+                self.psi = (self._reference + pole * (self.psi - self._reference)
+                            + input_gain * (target - self._reference))
+            else:
+                self.psi = (1.0 - rate) * self.psi + rate * target
         else:
             if (isinstance(t_idx, (int, np.integer)) and 0 <= t_idx < _FIB_TABLE_SIZE
                     and t_sim == _FIB_TIMES[t_idx]):
