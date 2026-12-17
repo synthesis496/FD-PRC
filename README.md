@@ -2,6 +2,11 @@
 
 [![CI](https://github.com/synthesis496/FD-PRC/actions/workflows/test.yml/badge.svg)](https://github.com/synthesis496/FD-PRC/actions/workflows/test.yml)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24509031-blue)](https://doi.org/10.5281/zenodo.24509031)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)
+![License AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue)
+![Version v3.0.0](https://img.shields.io/badge/Version-v3.0.0-blue)
+![Optional backend Qiskit Quantum](https://img.shields.io/badge/Optional%20backend-Qiskit%20Quantum-blue)
+![Optional backend C99 TinyML](https://img.shields.io/badge/Optional%20backend-C99%20TinyML-blue)
 
 FD-PRC is a reservoir-computing framework combining Fibonacci-inspired timing, dissipative dynamics, mirror folding and optional anomaly-gated healing. Its original models are numerical simulations; an optional Qiskit example can also submit measured circuits to IBM Quantum hardware.
 
@@ -41,7 +46,7 @@ from fdprc import FDReservoir, HealingLayer, RidgeReadout, collect, rmse, sine_s
 
 signal = sine_signal(T=2000, noise=0.05, seed=0)
 split = int(0.7 * len(signal))
-reservoir = FDReservoir(seed=42, multi_timescale=True)
+reservoir = FDReservoir(seed=42, multi_timescale=True, complex_modes=True)
 healing = HealingLayer(reservoir.psi, adaptive=True)
 features = collect(reservoir, signal, heal=healing, train_len=split - 1)
 readout = RidgeReadout().fit(features[:split - 1], signal[1:split])
@@ -50,6 +55,18 @@ print(rmse(signal[split + 1:], predictions))
 ```
 
 Feature row `t` predicts signal `t+1`. Pass `train_len` or a previously fitted `FeatureScaler` for train-only standardization; omitting both retains legacy whole-stream scaling and leaks test statistics. After warmup, adaptive healing blends detected anomalies toward a supplied one-step prediction (or its local extrapolation) before updating the conditioner and delay features. `HealingLayer(..., adaptive=True, flatline_window=3)` optionally detects three consecutive nearly equal inputs; it is disabled by default.
+
+## Installation Extras
+
+Install optional dependencies with `python -m pip install -e ".[EXTRA]"`:
+
+| Extra | Purpose |
+| --- | --- |
+| `[demo]` | Interactive Streamlit demo |
+| `[realdata]` | WFDB access to real ECG data |
+| `[accelerated]` | Numba-accelerated benchmarks |
+| `[quantum]` | Qiskit simulation and IBM Quantum support |
+| `[dev]` | Tests and development tools |
 
 ## Interactive demo
 
@@ -96,18 +113,46 @@ On one host, the ECG export used **1,344 bytes of state** and **10.230 ms** per 
 
 ```text
 .
-|-- src/fdprc/           Reservoir, healing, readout, dynamics, and demo modules
-|-- scripts/             Reproducibility and figure generation
+|-- src/fdprc/
+|   |-- __init__.py          Public API and version
+|   |-- config.py            Experiment configuration
+|   |-- data.py              Signals and feature collection
+|   |-- demo.py              Demo helpers
+|   |-- dynamics.py          Dynamical diagnostics
+|   |-- export_c.py          C99 model export and host runner
+|   |-- _export_c_template.c C99 streaming engine template
+|   |-- healing.py           Anomaly-gated healing
+|   |-- quantum.py           Optional quantum reservoir
+|   |-- readout.py           Readouts and metrics
+|   |-- readout_fixed.py     Fixed readout implementation
+|   `-- reservoir.py         Classical reservoir dynamics
+|-- scripts/                 Reproducibility and figure generation
 |-- examples/
-|   |-- streamlit_app.py Interactive demo
-|   |-- ecg_denoising.py Synthetic ECG example
-|   |-- mitbih_benchmark.py Real ECG with injected faults
-|   |-- edge_c_benchmark.py C99 ECG export and host timings
-|   `-- quantum_benchmark.py Finite-shot quantum noise benchmark
+|   |-- _mitbih_numba.py     Numba benchmark kernels
+|   |-- benchmark.py         Reservoir benchmark
+|   |-- ecg_denoising.py     Synthetic ECG example
+|   |-- edge_c_benchmark.py  C99 ECG export and host timings
+|   |-- mitbih_100_excerpt.npz Bundled offline ECG excerpt
+|   |-- mitbih_benchmark.py  Real ECG with injected faults
+|   |-- quantum_benchmark.py Finite-shot quantum noise benchmark
+|   `-- streamlit_app.py     Interactive demo
 |-- docs/
-|   |-- ARCHITECTURE.md  Mathematical formulation and API notes
-|   `-- figures/         Generated figures and animation
-`-- tests/               Unit and script tests
+|   |-- ARCHITECTURE.md      Mathematical formulation and API notes
+|   |-- index.html           Project page
+|   `-- figures/
+|       |-- fig1_accuracy.svg ... fig9_sensor_blackout.svg
+|       |-- fig10_blind_blackout.svg
+|       |-- fig11_ecg_application.svg
+|       |-- fig12_mitbih_real_ecg.svg
+|       |-- fig13_quantum_reservoir.svg
+|       `-- healing_demo.gif
+|-- tests/                   Unit and script tests
+|-- CITATION.cff             Citation metadata
+|-- LICENSE
+|-- pyproject.toml           Package metadata and extras
+|-- README.md                Project overview and quickstart
+|-- requirements*.txt        Dependency lists
+`-- RESULTS.md               Benchmark protocols and results
 ```
 
 ## Reproduce
@@ -137,7 +182,7 @@ The MIT-BIH example fetches record 100 from PhysioNet using WFDB, or falls back 
 @software{bunloed_fdprc,
   author = {Bunloed, Chutiphong},
   title = {Fibonacci-Dissipative Physical Reservoir Computing (FD-PRC)},
-  version = {v2.0.0},
+  version = {v3.0.0},
   doi = {10.5281/zenodo.24509031},
   url = {https://doi.org/10.5281/zenodo.24509031},
   orcid = {https://orcid.org/0009-0003-4295-7521}
