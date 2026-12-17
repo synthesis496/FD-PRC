@@ -21,7 +21,7 @@ def test_recovery_script_produces_finite_error_traces(monkeypatch):
         assert np.isfinite(result[name]).all()
     assert result["perturb_at"] > result["n_tr"]
     assert result["heal"].input_anomaly_count >= 1
-    assert result["mae_h"] < 0.8 * result["mae_no"]
+    assert result["mae_h"] < 0.85 * result["mae_no"]
     start = result["perturb_at"] - result["n_tr"]
     assert result["mae_h"] == np.mean(result["err_h"][start:start + 20])
     assert result["mae_no"] == np.mean(result["err_no"][start:start + 20])

@@ -141,8 +141,15 @@ def autonomous_predict(reservoir, readout, seed_signal, steps, heal=None,
     history = []
     feature = None
 
-    def make_feature(value, index, active_heal):
-        observations = instance.step(float(value), index, heal=active_heal)
+    def make_feature(value, index, active_heal, input_prediction=None):
+        if (input_prediction is None
+                or getattr(active_heal, "prepare_input", None) is None):
+            observations = instance.step(float(value), index, heal=active_heal)
+        else:
+            observations = instance.step(
+                float(value), index, heal=active_heal,
+                input_prediction=input_prediction,
+            )
         accepted = getattr(instance, "last_input_value", None)
         history.append(float(value) if accepted is None else accepted)
         folded = _apply_ufold_mirror_compression(
@@ -168,7 +175,10 @@ def autonomous_predict(reservoir, readout, seed_signal, steps, heal=None,
         predictions[offset] = prediction[0]
         if offset + 1 < steps:
             active_heal = healing if heal_during_rollout else IDENTITY_HEAL
-            feature = make_feature(prediction[0], seed.size + offset, active_heal)
+            feature = make_feature(
+                prediction[0], seed.size + offset, active_heal,
+                input_prediction=prediction[0],
+            )
     return predictions
 
 

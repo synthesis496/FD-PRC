@@ -47,6 +47,8 @@ def test_adaptive_healing_config_is_applied():
     healing = build_healing(reservoir, config)
     assert healing.adaptive
     assert healing.warmup == 12
+    assert healing.alpha == config.healing.alpha
+    assert healing.k == config.healing.k
 
 
 class _CurrentInputReadout:
@@ -114,6 +116,45 @@ def test_input_gate_warmup_and_normalized_state_contraction():
     np.testing.assert_array_equal(healing.apply_with_input(state, 11, 0.1), state)
 
 
+def test_innovation_gate_uses_ema_and_smoothly_blends_to_prediction():
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=4,
+                           alpha=0.1, k=1.5)
+    for index, value in enumerate([0.0, 0.1, 0.0, -0.1, 0.05]):
+        healing.prepare_input(value, index, prediction=value)
+    baseline = healing._input_mean
+    before_var = healing._input_var
+    accepted = healing.prepare_input(0.2, 5, prediction=0.0)
+    assert 0.0 < healing.last_input_gate < 1.0
+    assert accepted == pytest.approx(0.2 * (1.0 - healing.last_input_gate))
+    assert healing._input_mean == pytest.approx(baseline)
+    assert healing._input_var == pytest.approx(before_var)
+    assert healing.last_input_anomaly
+    assert healing.last_input_innovation == pytest.approx(0.2)
+
+
+def test_innovation_gate_uses_local_polynomial_prediction_when_missing():
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=3)
+    for index, value in enumerate([0.0, 1.0, 4.0]):
+        healing.prepare_input(value, index)
+    prediction = healing._predict_input()
+    assert prediction == pytest.approx(9.0)
+
+
+def test_periodic_innovation_baseline_does_not_learn_shocks():
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=10, alpha=0.05, k=5)
+    clean = np.sin(np.arange(100) * 2 * np.pi / 40)
+    for index, value in enumerate(clean):
+        prediction = clean[index - 1] if index else value
+        healing.prepare_input(value, index, prediction)
+    baseline = healing._input_mean
+    variance = healing._input_var
+    for index in range(100, 103):
+        healing.prepare_input(15.0, index, prediction=0.0)
+    assert healing.input_anomaly_count == 3
+    assert healing._input_mean == pytest.approx(baseline)
+    assert healing._input_var == pytest.approx(variance)
+
+
 def test_collect_sanitizes_consecutive_input_outliers_in_all_delay_lines():
     signal = np.full(30, 0.1)
     signal[12:14] = [15.1, -14.9]
@@ -128,7 +169,8 @@ def test_collect_sanitizes_consecutive_input_outliers_in_all_delay_lines():
     for delay in range(10):
         np.testing.assert_allclose(raw[delay:, -14 + delay], 0.1)
     np.testing.assert_allclose(raw[9:, -4:], 0.01)
-    np.testing.assert_allclose(reservoir._input_history, control._input_history)
+    np.testing.assert_allclose(reservoir._input_history, control._input_history,
+                               atol=1e-10)
     assert reservoir._input_mean == pytest.approx(control._input_mean)
     assert reservoir._input_m2 == pytest.approx(control._input_m2)
     unhealed = collect(FDReservoir(seed=4), signal, standardize=False)
@@ -166,7 +208,7 @@ def test_autonomous_seed_uses_sanitized_delay_features():
 
 @pytest.mark.parametrize("kwargs", [
     {"adaptive": "yes"}, {"warmup": 1}, {"anomaly_threshold": 0},
-    {"gamma_heal": -1},
+    {"gamma_heal": -1}, {"alpha": 0}, {"alpha": 1.1}, {"k": 0},
 ])
 def test_invalid_adaptive_configuration(kwargs):
     with pytest.raises(ValueError):

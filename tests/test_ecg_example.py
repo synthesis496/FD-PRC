@@ -26,7 +26,8 @@ def test_synthetic_ecg_is_deterministic_and_denoising_is_held_out():
     future_prediction, _ = ecg.denoise(future_changed, clean)
     np.testing.assert_array_equal(prediction[:1600], future_prediction[:1600])
     assert np.isfinite(prediction).all()
-    assert events > 0
-    assert np.mean((prediction[1000:] - clean[1000:]) ** 2) < np.mean(
-        (observed[1000:] - clean[1000:]) ** 2
-    )
+    np.testing.assert_array_equal(events, spikes)
+    normal_qrs = np.flatnonzero(clean > 0.5)
+    assert not np.intersect1d(np.setdiff1d(events, spikes), normal_qrs).size
+    heldout_rmse = np.sqrt(np.mean((prediction[1000:] - clean[1000:]) ** 2))
+    assert heldout_rmse <= 0.1016

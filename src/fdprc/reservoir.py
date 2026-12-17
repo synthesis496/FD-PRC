@@ -192,12 +192,14 @@ class FDReservoir:
                                np.clip(phase / np.pi, -1.0, 1.0),
                                np.clip(power, 0.0, 1.0)))
 
-    def step(self, u, t_idx, dt=0.1, heal=IDENTITY_HEAL):
+    def step(self, u, t_idx, dt=0.1, heal=IDENTITY_HEAL,
+             input_prediction=None):
         if not np.isfinite(dt) or dt < 0:
             raise ValueError("dt must be finite and non-negative")
         t_sim = self._fib_time(t_idx)
         prepare_input = getattr(heal, "prepare_input", None)
-        accepted_u = prepare_input(u, t_idx) if prepare_input is not None else u
+        accepted_u = (prepare_input(u, t_idx, input_prediction)
+                      if prepare_input is not None else u)
         conditioned_u = self._condition_input(accepted_u) * self.input_scale
         self.last_input_value = float(accepted_u)
         if self.multi_timescale:
