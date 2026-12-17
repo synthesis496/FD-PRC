@@ -44,8 +44,11 @@ def benchmark(samples=240, train_len=160, shots=1024, seed=42, qpu=None):
         ("Noisy", dict(noisy=True, healing=False)),
         ("Noisy + healing", dict(noisy=True, healing=True)),
         ("Noisy fresh 2-readout", dict(noisy=True, n_readout_qubits=2)),
-        ("Noisy persistent", dict(noisy=True, persistent_memory=True)),
-        ("Noisy persistent + healing", dict(noisy=True, healing=True, persistent_memory=True)),
+        ("Noisy persistent", dict(noisy=True, persistent_memory=True, memory_idle_ns=1000)),
+        ("Noisy persistent + golden echo",
+         dict(noisy=True, persistent_memory=True, golden_decoupling=True, memory_idle_ns=1000)),
+        ("Noisy persistent + healing",
+         dict(noisy=True, healing=True, persistent_memory=True, memory_idle_ns=1000)),
     ]
     if qpu is not None:
         models.append(("IBM QPU + healing", dict(backend=qpu, healing=True)))
@@ -76,7 +79,8 @@ def save_figure(result, path):
     colors = {"Ideal finite-shot": "#2563eb", "Noisy": "#a65a25",
               "Noisy + healing": "#047857", "IBM QPU + healing": "#8b5cf6",
               "Noisy fresh 2-readout": "#f59e0b", "Noisy persistent": "#be185d",
-              "Noisy persistent + healing": "#0e7490"}
+              "Noisy persistent + healing": "#0e7490",
+              "Noisy persistent + golden echo": "#7c3aed"}
     fig, axes = plt.subplots(2, 1, figsize=(10, 7), constrained_layout=True)
     axes[0].plot(steps, result["clean"][1:][split:], color="#111827", lw=1.5,
                  label="Clean next-step target")

@@ -13,11 +13,13 @@ import numpy as np
 from .healing import HealingLayer
 
 
-def nisq_noise_model():
-    """Illustrative gate and readout noise, not a device calibration."""
+def nisq_noise_model(memory_idle_ns=0):
+    """Illustrative gate, readout and optional memory-idle noise."""
     try:
+        from qiskit.circuit.library import RZGate
         from qiskit_aer.noise import (
-            NoiseModel, ReadoutError, depolarizing_error, thermal_relaxation_error,
+            NoiseModel, ReadoutError, coherent_unitary_error, depolarizing_error,
+            thermal_relaxation_error,
         )
     except ImportError as exc:
         raise ImportError("Install fdprc[quantum] for the quantum reservoir") from exc
@@ -28,8 +30,13 @@ def nisq_noise_model():
     two = depolarizing_error(0.01, 2).compose(
         thermal_relaxation_error(100_000, 80_000, 300).tensor(
             thermal_relaxation_error(100_000, 80_000, 300)))
-    noise.add_all_qubit_quantum_error(one, ["ry", "rz"])
+    noise.add_all_qubit_quantum_error(one, ["ry", "rz", "x"])
     noise.add_all_qubit_quantum_error(two, ["cx"])
+    if memory_idle_ns:
+        half = memory_idle_ns / 2
+        drift = coherent_unitary_error(RZGate(0.00024 * half).to_matrix())
+        idle = drift.compose(thermal_relaxation_error(100_000, 80_000, half))
+        noise.add_all_qubit_quantum_error(idle, ["delay"])
     noise.add_all_qubit_readout_error(ReadoutError([[0.98, 0.02], [0.02, 0.98]]))
     return noise
 
@@ -63,18 +70,34 @@ class QuantumFDReservoir:
     it is not quantum error correction or an estimate of the quantum state.
     ``persistent_memory`` measures and resets readout qubits between input
     steps within one circuit while leaving the other qubits unmeasured.
+    ``golden_decoupling`` applies a phase-selected X echo to memory during
+    two equal idle intervals; ``memory_idle_ns`` sets their total duration.
+    The default idle duration is 1000 ns with echo, otherwise zero.
     Persistent streams must be supplied in one call to ``process``; quantum
     state cannot be retained across jobs.
     """
 
     def __init__(self, n_qubits=4, shots=1024, noisy=False, backend=None,
-                 healing=False, seed=42, persistent_memory=False, n_readout_qubits=None):
+                 healing=False, seed=42, persistent_memory=False, n_readout_qubits=None,
+                 golden_decoupling=False, memory_idle_ns=None):
         if isinstance(n_qubits, bool) or not isinstance(n_qubits, int) or not 4 <= n_qubits <= 6:
             raise ValueError("n_qubits must be an integer in [4, 6]")
         if isinstance(shots, bool) or not isinstance(shots, int) or shots < 1:
             raise ValueError("shots must be a positive integer")
-        if not all(isinstance(value, bool) for value in (noisy, healing, persistent_memory)):
-            raise ValueError("noisy, healing and persistent_memory must be booleans")
+        if not all(isinstance(value, bool) for value in
+                   (noisy, healing, persistent_memory, golden_decoupling)):
+            raise ValueError("noisy, healing, persistent_memory and golden_decoupling must be booleans")
+        if golden_decoupling and not persistent_memory:
+            raise ValueError("golden_decoupling requires persistent_memory")
+        if memory_idle_ns is None:
+            memory_idle_ns = 1000 if golden_decoupling else 0
+        if (isinstance(memory_idle_ns, bool) or not isinstance(memory_idle_ns, int)
+                or memory_idle_ns < 0 or memory_idle_ns % 2):
+            raise ValueError("memory_idle_ns must be a non-negative even integer")
+        if memory_idle_ns and not persistent_memory:
+            raise ValueError("memory_idle_ns requires persistent_memory")
+        if golden_decoupling and not memory_idle_ns:
+            raise ValueError("golden_decoupling requires a positive memory_idle_ns")
         if n_readout_qubits is None:
             n_readout_qubits = n_qubits // 2 if persistent_memory else n_qubits
         if (isinstance(n_readout_qubits, bool) or not isinstance(n_readout_qubits, int)
@@ -92,13 +115,15 @@ class QuantumFDReservoir:
         self.n_qubits, self.shots, self.seed = n_qubits, shots, seed
         self.n_readout_qubits = n_readout_qubits
         self.persistent_memory = persistent_memory
+        self.golden_decoupling = golden_decoupling
+        self.memory_idle_ns = memory_idle_ns
         self._local = backend is None
         if self._local:
             try:
                 from qiskit_aer import AerSimulator
             except ImportError as exc:
                 raise ImportError("Install fdprc[quantum] for the local simulator") from exc
-            backend = AerSimulator(noise_model=nisq_noise_model() if noisy else None,
+            backend = AerSimulator(noise_model=nisq_noise_model(memory_idle_ns) if noisy else None,
                                    max_parallel_threads=1)
         elif getattr(backend, "num_qubits", 0) < n_qubits:
             raise ValueError("backend does not have enough qubits")
@@ -236,15 +261,31 @@ class QuantumFDReservoir:
                 circuit.reset(range(width))
             self._append_layer(circuit, row)
             circuit.measure(range(width), range(index * width, (index + 1) * width))
+            if self.memory_idle_ns and index < len(angles) - 1:
+                self._memory_idle(circuit, index)
         return circuit
+
+    def _memory_idle(self, circuit, index):
+        memory = range(self.n_readout_qubits, self.n_qubits)
+        phi = (1.0 + np.sqrt(5.0)) / 2.0
+        echo = self.golden_decoupling and (index * phi) % 1.0 >= 1.0 / phi
+        circuit.barrier()
+        circuit.delay(self.memory_idle_ns // 2, memory, unit="ns")
+        if echo:
+            circuit.x(memory)
+        circuit.delay(self.memory_idle_ns // 2, memory, unit="ns")
+        if echo:
+            circuit.x(memory)
+        circuit.barrier()
 
     def _persistent_counts(self, angles):
         from qiskit import transpile
 
         width = self.n_readout_qubits
         circuit = self._persistent_circuit(angles)
+        scheduling = "asap" if self.memory_idle_ns and not self._local else None
         bound = transpile(circuit, self.backend, optimization_level=1,
-                          seed_transpiler=self.seed)
+                          seed_transpiler=self.seed, scheduling_method=scheduling)
         if self._local:
             counts = self.backend.run(bound, shots=self.shots,
                                       seed_simulator=self.seed).result().get_counts()
