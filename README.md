@@ -59,7 +59,7 @@ On one noisy Mackey-Glass stream, both models use the same corrupted inputs and 
 
 ![Blind blackout forecast comparison](docs/figures/fig10_blind_blackout.svg)
 
-In this simulated **known** 25-step outage, the sensor reads zero and each model feeds back its own predictions; no targets or blackout measurements are revealed until offline scoring. Across five seeded, shifted Mackey–Glass windows with impulses, mean blackout NRMSE ± standard deviation is 1.172 ± 0.416 for FD-PRC with healing, 0.968 ± 0.530 without healing, and 1.003 ± 0.417 for the ESN. This small experiment does **not** show a healing or physical advantage. The two reservoirs have equal component counts but FD's state is complex and the ESN's is real. See [`RESULTS.md`](RESULTS.md) for the protocol and per-seed scores.
+In this simulated **known** 25-step outage, the sensor reads zero and each model feeds back its own predictions; no targets or blackout measurements are revealed until offline scoring. Adaptive healing tracks the observed history and is paused during blind feedback. Across five seeded, shifted Mackey–Glass windows with impulses, mean blackout NRMSE ± standard deviation is 0.969 ± 0.529 for FD-PRC with adaptive healing, 0.968 ± 0.530 without healing, and 1.003 ± 0.417 for the ESN. This small experiment does **not** show a healing or physical advantage. The two reservoirs have equal component counts but FD's state is complex and the ESN's is real. See [`RESULTS.md`](RESULTS.md) for the protocol and per-seed scores.
 
 <details><summary>Click to view baseline validation experiments (Figures 1–6)</summary>
 
@@ -81,7 +81,7 @@ The following SVGs are tracked publication figures. The scripts write both PNG a
 
 ![Recovery after perturbation](docs/figures/fig3_recovery.svg)
 
-`fig3_recovery.py` injects a single +15 input perturbation after the training interval and compares prediction errors against the unperturbed signal, with and without healing. Feature standardization is fit on the training interval only.
+`fig3_recovery.py` injects a single +15 input perturbation after the training interval and compares prediction errors against the unperturbed signal, with and without adaptive healing. Feature standardization is fit on the training interval only. The state anomaly gate does not trigger in this example, so the traces coincide.
 
 ### Figure 4 — Pillar ablation
 
@@ -181,6 +181,8 @@ The CI workflow [`.github/workflows/test.yml`](.github/workflows/test.yml) uses 
 4. **Bounded map:** the reservoir's limit-cycle map uses `tanh` magnitudes and a time-dependent phase; the state is normalized after each step.
 
 The opt-in `FDReservoir(multi_timescale=True)` instead uses a bounded input-driven fixed-point update with block rates `gamma * geomspace(1.5, 80, n_qudits)` and a quadratic input channel. Its default `gamma=0.35` and `spectral_radius=0.95` were evaluated with the capacity and conditional Lyapunov protocols above. The original phase-driven dynamics remain the default (`multi_timescale=False`) for reproducibility; the `ReservoirConfig` flag also supports opting in. Normalization bounds the complex state, while negative conditional exponents on the tested streams are empirical observations rather than a global stability proof.
+
+`HealingLayer(..., adaptive=True)` tracks a Fibonacci-weighted state reference and innovation statistics after a 30-step warmup; normal states pass unchanged, and outliers are smoothly pulled toward the reference without updating its statistics. This heuristic does not guarantee anomaly detection or identify a mathematical attractor. `HealingConfig(adaptive=True)` also enables it. For known blind rollouts use `autonomous_predict(..., heal=healing, heal_during_rollout=False)` to apply healing to the observed seed but pause it during feedback; the reservoir and healing objects are copied.
 
 `limit_cycle_feedback=0.1` optionally adds the existing bounded map to the multi-timescale target, as used in Figure 10; its default of zero preserves previous behavior. This map alone does not establish a limit-cycle attractor. Integer Fibonacci timing and phase values for steps 0–8191 and block-fold indices are precomputed, with an exact calculation fallback outside the table. On one local 6,000-step workload this reduced median `collect` time from 0.315 to 0.274 seconds for legacy mode and 0.292 to 0.261 seconds for multi-timescale mode; speed depends on the environment.
 

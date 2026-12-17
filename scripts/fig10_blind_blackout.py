@@ -28,6 +28,7 @@ def run_trial(seed, target=None, train_end=700, blackout_at=1200,
     observations. At dropout the sensor reads zero and a known availability
     flag causes each model to use its own previous prediction instead. No
     labels or sensor values from the outage are supplied to either model.
+    Adaptive healing tracks observed history but is paused during feedback.
     ``target`` is used only to simulate observations and to score afterwards.
     """
     if not isinstance(blackout_length, (int, np.integer)) or blackout_length < 1:
@@ -54,17 +55,17 @@ def run_trial(seed, target=None, train_end=700, blackout_at=1200,
     history = (sensor[:blackout_at] - mean) / scale
 
     fd = FDReservoir(seed=seed, multi_timescale=True, limit_cycle_feedback=0.1)
-    healing = HealingLayer(fd.psi)
+    healing = HealingLayer(fd.psi, adaptive=True)
     fd_no_healing = FDReservoir(seed=seed, multi_timescale=True,
                                 limit_cycle_feedback=0.1)
     esn = StandardESN(dim=fd.dim, seed=seed)
     predictions = {}
-    models = (("FD-PRC + healing", fd, healing),
+    models = (("FD-PRC + adaptive healing", fd, healing),
               ("FD-PRC without healing", fd_no_healing, None),
               ("ESN", esn, None))
     for name, reservoir, heal in models:
         raw = collect(deepcopy(reservoir), history[:train_end],
-                      heal=heal if heal is not None else IDENTITY_HEAL,
+                      heal=deepcopy(heal) if heal is not None else IDENTITY_HEAL,
                       standardize=False)
         scaler = FeatureScaler().fit(raw[:-1])
         readout = RidgeReadout(alpha=1.0).fit(
@@ -72,6 +73,7 @@ def run_trial(seed, target=None, train_end=700, blackout_at=1200,
         )
         normalized = autonomous_predict(
             reservoir, readout, history, blackout_length, heal=heal, scaler=scaler,
+            heal_during_rollout=False,
         )
         predictions[name] = normalized * scale + mean
 
@@ -94,7 +96,7 @@ def main():
     length = first["blackout_length"]
     stop = start + length
     summary = {}
-    colors = {"FD-PRC + healing": "#2563eb", "FD-PRC without healing": "#059669",
+    colors = {"FD-PRC + adaptive healing": "#2563eb", "FD-PRC without healing": "#059669",
               "ESN": "#dc2626"}
     for name in colors:
         scores = np.asarray([trial["nrmse"][name] for trial in trials])
@@ -147,7 +149,7 @@ def main():
     axes[2].legend(fontsize=8)
     axes[2].grid(alpha=0.25)
     fig.text(0.5, 0.01,
-             "Simulated known outage; fixed ridge readouts and own-prediction feedback for both models. "
+             "Known outage; adaptive healing paused; fixed ridge and own-prediction feedback for all models. "
              "Truth is used only for offline scoring.",
              ha="center", fontsize=8)
     fig.tight_layout(rect=(0, 0.04, 1, 1))

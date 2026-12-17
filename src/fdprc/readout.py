@@ -112,14 +112,16 @@ def recovery_time(err_series, baseline_err, tol=0.1):
 
 
 def autonomous_predict(reservoir, readout, seed_signal, steps, heal=None,
-                       scaler=None):
+                       scaler=None, heal_during_rollout=True):
     """Generate a closed-loop rollout by feeding predictions back as inputs.
 
     The reservoir is deep-copied, so its state is not changed. Its collected
     feature layout matches :func:`fdprc.data.collect`; if the readout was
     trained on standardized collected features, pass the fitted
     ``FeatureScaler`` used at training time. ``steps`` counts generated
-    future samples (the returned array excludes the seed).
+    future samples (the returned array excludes the seed). Healing is copied
+    and applied to the seed; set ``heal_during_rollout=False`` to let a
+    known blind interval evolve without healing or reference updates.
     """
     from .data import FeatureScaler, _apply_ufold_mirror_compression
     from .reservoir import IDENTITY_HEAL
@@ -135,12 +137,12 @@ def autonomous_predict(reservoir, readout, seed_signal, steps, heal=None,
         return np.empty(0, dtype=float)
 
     instance = deepcopy(reservoir)
-    healing = IDENTITY_HEAL if heal is None else heal
+    healing = IDENTITY_HEAL if heal is None else deepcopy(heal)
     history = []
     feature = None
 
-    def make_feature(value, index):
-        observations = instance.step(float(value), index, heal=healing)
+    def make_feature(value, index, active_heal):
+        observations = instance.step(float(value), index, heal=active_heal)
         history.append(float(value))
         folded = _apply_ufold_mirror_compression(
             np.asarray(observations, dtype=float).reshape(1, -1), target_dim=32
@@ -156,14 +158,16 @@ def autonomous_predict(reservoir, readout, seed_signal, steps, heal=None,
         return scaler.transform(raw) if scaler is not None else raw
 
     for index, value in enumerate(seed):
-        feature = make_feature(value, index)
+        feature = make_feature(value, index, healing)
     predictions = np.empty(steps, dtype=float)
     for offset in range(steps):
         prediction = np.asarray(readout.predict(feature), dtype=float).reshape(-1)
         if prediction.size != 1 or not np.isfinite(prediction[0]):
             raise ValueError("readout must return one finite scalar prediction")
         predictions[offset] = prediction[0]
-        feature = make_feature(prediction[0], seed.size + offset)
+        if offset + 1 < steps:
+            active_heal = healing if heal_during_rollout else IDENTITY_HEAL
+            feature = make_feature(prediction[0], seed.size + offset, active_heal)
     return predictions
 
 

@@ -93,6 +93,19 @@ def test_echo_state_diagnostics_validate_and_preserve_reservoir():
     np.testing.assert_array_equal(reservoir.psi, state)
 
 
+def test_diagnostics_do_not_mutate_adaptive_healing():
+    from fdprc.healing import HealingLayer
+
+    reservoir = FDReservoir(seed=8)
+    healing = HealingLayer(reservoir.psi, adaptive=True)
+    signal = np.sin(np.arange(120) * 0.1)
+    compute_lyapunov_exponent(reservoir, signal, transient=10, heal=healing)
+    verify_echo_state_property(reservoir, signal, heal=healing)
+    compute_memory_capacity(reservoir, max_lag=3, signal=signal, washout=5,
+                            heal=healing)
+    assert healing._observations == 0
+
+
 def test_memory_capacity_returns_heldout_per_lag_scores_and_preserves_input():
     reservoir = FDReservoir(n_qudits=2, d=4, seed=3)
     state = reservoir.psi.copy()

@@ -3,8 +3,25 @@ from .reservoir import FIB_CACHE, PHI
 
 
 class HealingLayer:
+    """Static reference contraction or opt-in anomaly-gated state tracking.
+
+    Adaptive mode accepts a warmup of states, then tracks inliers with a
+    Fibonacci-weighted exponential mean and innovation variance. Excursions
+    beyond ``mean + anomaly_threshold * max(std, 0.02)`` are smoothly pulled
+    toward the reference and excluded from its statistics. It is an empirical
+    state-space heuristic, not a reconstruction of a proven attractor.
+    """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
-                 a=-0.05, beta=PHI):
+                 a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
+                 warmup=30):
+        if not isinstance(adaptive, (bool, np.bool_)):
+            raise ValueError("adaptive must be a boolean")
+        if not np.isfinite(gamma_heal) or gamma_heal < 0:
+            raise ValueError("gamma_heal must be finite and non-negative")
+        if not np.isfinite(anomaly_threshold) or anomaly_threshold <= 0:
+            raise ValueError("anomaly_threshold must be finite and positive")
+        if not isinstance(warmup, (int, np.integer)) or warmup < 2:
+            raise ValueError("warmup must be an integer of at least 2")
         self.reference = np.array(initial_psi, dtype=complex, copy=True)
         self.reference /= np.linalg.norm(self.reference) + 1e-12
         self.gamma_heal = gamma_heal
@@ -12,6 +29,39 @@ class HealingLayer:
         self.e_omni = e_omni
         self.a = a
         self.beta = beta
+        self.adaptive = bool(adaptive)
+        self.anomaly_threshold = float(anomaly_threshold)
+        self.warmup = int(warmup)
+        self.psi_ref = self.reference.copy()
+        self._innovation_mean = 0.0
+        self._innovation_var = 0.0
+        self._observations = 0
+
+    def _apply_adaptive(self, psi, t_idx):
+        """Track accepted states; outliers do not contaminate the statistics."""
+        distance = float(np.linalg.norm(psi - self.psi_ref))
+        std = np.sqrt(max(self._innovation_var, 0.0))
+        scale = max(std, 0.02)
+        threshold = self._innovation_mean + self.anomaly_threshold * scale
+        if self._observations >= self.warmup and distance > threshold:
+            excess = (distance - threshold) / scale
+            strength = -np.expm1(-self.gamma_heal * excess)
+            corrected = psi + strength * (self.psi_ref - psi)
+            norm = np.linalg.norm(corrected)
+            if not np.isfinite(norm) or norm < 1e-12:
+                raise ValueError("adaptive healing produced an invalid state")
+            return corrected / norm
+
+        self._observations += 1
+        weight = (1.0 / self._observations if self._observations <= self.warmup
+                  else 0.05 * (0.5 + 0.5 * self._fib_time(t_idx) / PHI))
+        delta = distance - self._innovation_mean
+        self._innovation_mean += weight * delta
+        self._innovation_var = (1.0 - weight) * (
+            self._innovation_var + weight * delta * delta
+        )
+        self.psi_ref += weight * (psi - self.psi_ref)
+        return psi
 
     def _fib_time(self, t_idx):
         n = float(t_idx)
@@ -61,6 +111,10 @@ class HealingLayer:
         psi = np.asarray(psi, dtype=complex)
         if psi.shape != self.reference.shape:
             raise ValueError("psi must have the same shape as the healing reference")
+        if self.adaptive:
+            if not np.isfinite(psi).all() or np.linalg.norm(psi) < 1e-12:
+                raise ValueError("psi must be finite and nonzero")
+            return self._apply_adaptive(psi, t_idx)
 
         # Keep a smooth dissipative pull toward the code state on every step.
         alpha = float(np.clip(self.gamma_heal * self._fib_time(t_idx), 0.0, 1.0))

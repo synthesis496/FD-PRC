@@ -21,7 +21,7 @@ def test_hidden_blackout_truth_and_future_cannot_change_predictions(benchmark):
     altered = benchmark.run_trial(11, target=changed)
     assert np.all(original["sensor"][1200:1225] == 0)
     assert len(original["spikes"]) == 3
-    for name in ("FD-PRC + healing", "FD-PRC without healing", "ESN"):
+    for name in ("FD-PRC + adaptive healing", "FD-PRC without healing", "ESN"):
         np.testing.assert_array_equal(original["predictions"][name],
                                       altered["predictions"][name])
         assert original["predictions"][name].shape == (25,)

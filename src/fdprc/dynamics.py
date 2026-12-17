@@ -77,13 +77,14 @@ def compute_lyapunov_exponent(reservoir, signal, transient=100, delta=1e-7,
     reference = deepcopy(reservoir)
     perturbed = deepcopy(reservoir)
     _perturb_state(perturbed, delta, np.random.default_rng(seed))
-    healing = IDENTITY_HEAL if heal is None else heal
+    healing = IDENTITY_HEAL if heal is None else deepcopy(heal)
+    perturbed_healing = IDENTITY_HEAL if heal is None else deepcopy(heal)
     log_growth = []
     norms = []
 
     for index, value in enumerate(values):
         _run_step(reference, value, index, healing)
-        _run_step(perturbed, value, index, healing)
+        _run_step(perturbed, value, index, perturbed_healing)
         norms.extend((_state_norm(reference), _state_norm(perturbed)))
         ref_state = np.asarray(getattr(reference, "psi", getattr(reference, "state", None)))
         pert_state = np.asarray(getattr(perturbed, "psi", getattr(perturbed, "state", None)))
@@ -143,7 +144,8 @@ def verify_echo_state_property(reservoir, signal, tolerance=1e-3, seed=0,
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("tolerance must be finite and positive")
     first, second = deepcopy(reservoir), deepcopy(reservoir)
-    healing = IDENTITY_HEAL if heal is None else heal
+    healing = IDENTITY_HEAL if heal is None else deepcopy(heal)
+    second_healing = IDENTITY_HEAL if heal is None else deepcopy(heal)
     rng = np.random.default_rng(seed)
     attribute = "psi" if hasattr(first, "psi") else "state"
     state_a = np.asarray(getattr(first, attribute)).copy()
@@ -158,7 +160,7 @@ def verify_echo_state_property(reservoir, signal, tolerance=1e-3, seed=0,
     distances, norms = [], []
     for index, value in enumerate(values):
         _run_step(first, value, index, healing)
-        _run_step(second, value, index, healing)
+        _run_step(second, value, index, second_healing)
         a = np.asarray(getattr(first, attribute))
         b = np.asarray(getattr(second, attribute))
         distances.append(float(np.linalg.norm(a - b)))
@@ -181,6 +183,7 @@ def verify_echo_state_property(reservoir, signal, tolerance=1e-3, seed=0,
 
 def _reservoir_states(reservoir, values, heal):
     instance = deepcopy(reservoir)
+    heal = deepcopy(heal)
     outputs = []
     for index, value in enumerate(values):
         output, _ = _run_step(instance, value, index, heal)

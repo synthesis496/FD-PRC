@@ -23,6 +23,9 @@ class HealingConfig:
     gamma_heal: float = 0.08
     p: float = 0.5
     e_omni: float = 1.0
+    adaptive: bool = False
+    anomaly_threshold: float = 3.0
+    warmup: int = 30
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,9 @@ def build_healing(reservoir: FDReservoir, cfg: ExperimentConfig = DEFAULT) -> He
         gamma_heal=h.gamma_heal,
         p=h.p,
         e_omni=h.e_omni,
+        adaptive=h.adaptive,
+        anomaly_threshold=h.anomaly_threshold,
+        warmup=h.warmup,
     )
 
 
