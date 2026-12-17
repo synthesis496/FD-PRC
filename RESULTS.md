@@ -121,17 +121,21 @@ Reproduce with `python -m pip install -e ".[quantum]"` and `OPENBLAS_NUM_THREADS
 
 ## C99 edge export
 
-`examples/edge_c_benchmark.py` uses the bundled record 100 excerpt and the same corruption and 5,000/5,000 split described above. A fresh complex FD reservoir and adaptive, flatline-aware healer generate training features; a feature scaler and same-step ridge readout are fitted only on the first 5,000 paired samples. The exported model is then reset and streamed from the beginning. It uses the healer's local polynomial extrapolation, **not** the prior benchmark's external forecast or training-derived template bank. Its accuracy is consequently not interchangeable with that hybrid. No fault mask or held-out target is used in inference.
+`examples/edge_c_benchmark.py` uses the bundled record 100 excerpt and the same corruption and 5,000/5,000 split described above. A fresh complex FD reservoir and adaptive, flatline-aware healer generate training features; a feature scaler and same-step ridge readout are fitted only on the first 5,000 paired samples. The exported model is then reset and streamed from the beginning. The first variant uses the healer's local polynomial extrapolation; the second exports a one-step-ahead ridge readout (row `t` predicts clean sample `t+1`, shared scaler, refit twice on its own closed-loop training features) whose previous-step forecast replaces the extrapolation in the C healer. Neither uses the prior benchmark's external forecast or training-derived template bank. Its accuracy is consequently not interchangeable with that hybrid. No fault mask or held-out target is used in inference.
 
 On a shared AMD EPYC 9V74, GCC 13.3, `-std=c99 -O3 -march=native`, Python 3.12 and single-threaded BLAS/Numba, one run yielded:
 
 | Model | Held-out RMSE (mV) | Flatline RMSE (mV) | 10,000-sample inference (ms) |
 |---|---:|---:|---:|
-| C99 FD + local adaptive healing | 0.28635 | 0.45152 | 10.230 |
-| Numba ESN | 0.06674 | 0.46383 | 6.102 |
-| Python FD + local adaptive healing | 0.28635 | 0.45152 | 411.971 |
+| C99 FD + local adaptive healing | 0.28635 | 0.45152 | 10.359 |
+| C99 FD + ridge-forecast healing | 0.08240 | 0.50745 | 12.414 |
+| C99 FD + ridge forecast + flatline damping (libm `tanh`) | 0.07108 | 0.46916 | 12.561 |
+| C99 FD + ridge forecast + flatline damping (table `tanh`) | 0.07108 | 0.46916 | 7.729 |
+| Numba ESN | 0.06674 | 0.46383 | 6.305 |
+| Python FD + local adaptive healing | 0.28635 | 0.45152 | 460.245 |
+| Python FD + ridge-forecast healing | 0.08240 | 0.50745 | 733.371 |
 
-C and ESN times are medians of seven warmed runs; Python is one run. All three are inference-only with fitted weights and a fresh state, including feature scaling and readout. C timing includes bulk ctypes transfer; Python includes creation of fresh copies. Training, data loading, compilation, JIT compilation and scoring are excluded. The earlier **8.8 ms** ESN result includes setup and training and is not directly comparable. This C engine does not beat either the measured ESN or the requested 8.8 ms; its local-healing held-out error is substantially worse than the ESN. Timings are host-specific and do not establish MCU performance.
+C and ESN times are medians of seven warmed runs; Python is one run. All three are inference-only with fitted weights and a fresh state, including feature scaling and readout. C timing includes bulk ctypes transfer; Python includes creation of fresh copies. Training, data loading, compilation, JIT compilation and scoring are excluded. The earlier **8.8 ms** ESN result includes setup and training and is not directly comparable. This C engine does not beat either the measured ESN or the requested 8.8 ms; its local-healing held-out error is substantially worse than the ESN. The undamped ridge forecast cuts held-out RMSE by 71% but raises flatline RMSE (0.452 to 0.507 mV). Blending 25% new forecast with 75% of the forecast made at flatline start (as in the MIT-BIH hybrid) recovers flatline RMSE to 0.469 mV and held-out RMSE to 0.07108 mV. Replacing the 46 feature `tanh` calls (and the drive) with a 1/16-grid cubic-Hermite table cut time from 12.56 to 7.73 ms with identical RMSE; maximum table-versus-Python difference was 3.96e-7 (libm variants: 2.9e-8), below the 1e-4 limit. Remaining weaknesses: still slower than the ESN (6.31 ms), flatline RMSE still above local extrapolation (0.452) and the ESN (0.464), and no MCU measurements. Timings are host-specific and do not establish MCU performance.
 
 With float32-quantized inputs, maximum absolute C/Python output difference over all 10,000 samples was **2.92e-8**, below 1e-5. This is numerical equivalence, not a claim of bitwise identity. The generated `FDPRCState` was **1,344 bytes** (1.31 KiB); the host shared-library file was **27.88 KiB**, not an MCU firmware image. GCC `-fstack-usage` reported a bounded 3,008-byte `fdprc_step` frame and up to 256 bytes for its `normalize` helper on this host. The state alone is not total RAM: caller stack, math-library usage, startup, ABI and other application data are excluded. Constants and code use additional flash. A microcontroller build and target-specific RAM, binary size and timing have not been measured.
 

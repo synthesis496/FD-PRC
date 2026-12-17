@@ -51,6 +51,34 @@ def test_compiled_stream_matches_python_and_resets(tmp_path, seed, flatline_wind
         runner.process([1e100])
 
 
+def test_forecast_readout_stream_matches_python(tmp_path):
+    if not (shutil.which("gcc") or shutil.which("clang")):
+        pytest.skip("C compiler unavailable")
+    reservoir, healing, scaler, readout = pipeline(flatline_window=3)
+    t = np.arange(1600)
+    inputs = (0.25*np.sin(t*0.1) + 0.1*np.sin(t*0.023)).astype(np.float32)
+    inputs[700] += 3
+    inputs[900:915] = 0
+    raw = collect(deepcopy(reservoir), inputs[:600], heal=deepcopy(healing), standardize=False)
+    forecast = RidgeReadout(alpha=1.0).fit(scaler.transform(raw)[:-1], inputs[1:600])
+    export_to_c(reservoir, healing, scaler, readout, tmp_path, forecast_readout=forecast,
+                flatline_damping=0.25)
+    raw = collect(deepcopy(reservoir), inputs, heal=deepcopy(healing), standardize=False,
+                  forecaster=(scaler, forecast), flatline_damping=0.25)
+    expected = readout.predict(scaler.transform(raw))
+    np.testing.assert_allclose(CRunner(tmp_path).process(inputs), expected, rtol=0, atol=1e-4)
+    initial_flatline = np.zeros(100, dtype=np.float32)
+    raw = collect(deepcopy(reservoir), initial_flatline, heal=deepcopy(healing),
+                  standardize=False, forecaster=(scaler, forecast), flatline_damping=0.25)
+    expected = readout.predict(scaler.transform(raw))
+    np.testing.assert_allclose(CRunner(tmp_path).process(initial_flatline), expected,
+                               rtol=0, atol=1e-4)
+    with pytest.raises(ValueError, match="flatline_damping"):
+        export_to_c(reservoir, healing, scaler, readout, tmp_path, flatline_damping=0.25)
+    with pytest.raises(ValueError, match="forecast_readout"):
+        export_to_c(reservoir, healing, scaler, readout, tmp_path, forecast_readout=RidgeReadout())
+
+
 def test_export_rejects_unsupported_and_advanced_state(tmp_path):
     reservoir, healing, scaler, readout = pipeline()
     with pytest.raises(ValueError, match="32-component"):

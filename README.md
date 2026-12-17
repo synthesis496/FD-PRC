@@ -88,7 +88,7 @@ python examples/quantum_benchmark.py
 
 ## C99 streaming export
 
-The exporter targets a fresh, 32-component, complex multi-timescale `FDReservoir` without limit-cycle feedback, a fresh adaptive `HealingLayer`, and a fitted 46-feature `FeatureScaler` and scalar `RidgeReadout`. It uses the healer's local input extrapolation; externally supplied forecasts and the MIT-BIH template hybrid are **not** exported. Training and feature fitting must use training data only:
+The exporter targets a fresh, 32-component, complex multi-timescale `FDReservoir` without limit-cycle feedback, a fresh adaptive `HealingLayer`, and a fitted 46-feature `FeatureScaler` and scalar `RidgeReadout`. By default it uses the healer's local input extrapolation. Passing `forecast_readout=` (a fitted 46-feature one-step-ahead `RidgeReadout` sharing the scaler, trained with `collect(..., forecaster=(scaler, forecast))` closed-loop features) makes the C healer screen inputs against that readout's forecast from the previous step instead. `flatline_damping=0.25` blends 25% new with 75% start-of-flatline forecast during detected flatlines (use the same value in `collect`), and the 46 feature `tanh` calls use a cubic-Hermite table by default (`fast_tanh=False` restores libm). Externally supplied forecasts and the MIT-BIH template hybrid are **not** exported. Training and feature fitting must use training data only:
 
 ```python
 from copy import deepcopy
@@ -107,7 +107,7 @@ prediction = runner.step(0.1)
 
 For embedded use, compile `model/fdprc_model.c` with a C99 compiler and its math library, allocate `FDPRCState`, call `fdprc_init(&state)` once and `fdprc_step(&state, sample)` per sample. The generated engine does not allocate memory; it returns NaN for nonfinite inputs or invalid healed states. Input/output are `float`, while state and arithmetic use `double`; actual speed, RAM including stack, math-library behavior and flash use must be measured on the target.
 
-On one host, the ECG export used **1,344 bytes of state** and **10.230 ms** per 10,000 samples versus **6.102 ms** for the warmed Numba ESN. It did **not** meet the requested speed advantage, and is not the more accurate template hybrid. See [measurements and limitations](RESULTS.md#c99-edge-export).
+On one host, the ECG export used **1,352 bytes of state**; with the ridge-forecast healer, held-out RMSE fell from **0.28635** to **0.07108 mV** and flatline RMSE is 0.46916 mV (local: 0.45152), at **7.729 ms** per 10,000 samples with table `tanh` (12.561 ms with libm), versus **6.305 ms** and **0.06674 mV** for the warmed Numba ESN. It still does **not** beat the ESN's speed or held-out RMSE, and is not the more accurate template hybrid. See [measurements and limitations](RESULTS.md#c99-edge-export).
 
 ## Repository Layout
 

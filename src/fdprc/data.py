@@ -110,8 +110,17 @@ def _apply_ufold_mirror_compression(states, target_dim=32):
     return folded
 
 
-def _input_features(accepted_inputs):
-    """Causal input delays and bilinear products used by collected features."""
+def _input_features(accepted_inputs, last_index=None):
+    """Causal input delays and bilinear products used by collected features.
+
+    With ``last_index`` only the final row is returned from a trailing window.
+    """
+    if last_index is not None:
+        window = np.zeros(len(_INPUT_DELAYS))
+        recent = np.asarray(accepted_inputs, dtype=float)[::-1]
+        window[:len(recent)] = recent
+        cross = [window[a] * window[b] for a, b in ((0, 1), (0, 3), (0, 5), (0, 9))]
+        return np.concatenate((window, cross))[None, :]
     input_features = np.zeros((len(accepted_inputs), len(_INPUT_DELAYS)), dtype=float)
     for column, delay in enumerate(_INPUT_DELAYS):
         if delay == 0:
@@ -126,7 +135,8 @@ def _input_features(accepted_inputs):
 
 
 def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
-            standardize=True, input_predictions=None):
+            standardize=True, input_predictions=None, forecaster=None,
+            flatline_damping=None):
     """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
 
     Produces a tight 46-dimensional feature representation:
@@ -147,6 +157,12 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     No input anomalies are detected during the healing warmup.
     Optional ``input_predictions`` supplies the causal one-step-ahead forecast
     for each sample; without it, the healer extrapolates recent accepted inputs.
+    ``forecaster=(scaler, readout)`` instead closes the loop online: the
+    one-step-ahead ridge readout applied to the previous feature row predicts
+    the current input (the first sample uses local extrapolation). It cannot be
+    combined with ``input_predictions``. During a detected flatline,
+    ``flatline_damping=d`` blends the forecast as ``d * new + (1 - d) * the
+    forecast made at the start of the run``.
     """
     if scaler is not None and train_len is not None:
         raise ValueError("pass either scaler or train_len, not both")
@@ -157,6 +173,11 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
         raise ValueError("u_series must be a finite one-dimensional sequence")
     if inputs.size == 0:
         return np.empty((0, 0), dtype=float)
+    if flatline_damping is not None and (
+            forecaster is None or not 0.0 <= flatline_damping <= 1.0):
+        raise ValueError("flatline_damping requires a forecaster and must be in [0, 1]")
+    if forecaster is not None and input_predictions is not None:
+        raise ValueError("pass either input_predictions or forecaster, not both")
     if input_predictions is not None:
         input_predictions = np.asarray(input_predictions, dtype=float)
         if (input_predictions.shape != inputs.shape
@@ -165,8 +186,19 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
 
     states = []
     accepted_inputs = np.empty_like(inputs)
+    forecast = None
+    run_forecast = 0.0
     for i, u in enumerate(inputs):
-        if input_predictions is None:
+        if forecaster is not None and flatline_damping is not None and forecast is not None:
+            if (getattr(heal, "_flatline_anchor", None) is None
+                    or abs(u - heal._flatline_anchor) > heal.flatline_tolerance):
+                run_forecast = forecast
+            elif (heal.flatline_window and heal._flatline_count + 1 >= heal.flatline_window
+                  and heal._input_observations >= heal.warmup):
+                forecast = flatline_damping * forecast + (1.0 - flatline_damping) * run_forecast
+        if forecaster is not None:
+            state = fd.step(float(u), i, heal=heal, input_prediction=forecast)
+        elif input_predictions is None:
             state = fd.step(float(u), i, heal=heal)
         else:
             state = fd.step(float(u), i, heal=heal,
@@ -174,6 +206,13 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
         states.append(state)
         accepted = getattr(fd, "last_input_value", None)
         accepted_inputs[i] = u if accepted is None else accepted
+        if forecaster is not None:
+            row = np.column_stack((
+                _apply_ufold_mirror_compression(np.asarray(state, dtype=float)[None, :], 32),
+                _input_features(accepted_inputs[max(0, i - 9):i + 1], i)))
+            forecast = float(forecaster[1].predict(forecaster[0].transform(row))[0])
+            if not np.isfinite(forecast):
+                raise ValueError("forecaster produced a non-finite prediction")
     states = np.asarray(states, dtype=float)
     folded_states = _apply_ufold_mirror_compression(states, target_dim=32)
 

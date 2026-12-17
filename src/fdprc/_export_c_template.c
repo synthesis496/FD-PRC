@@ -7,6 +7,23 @@ static double clamp(double x, double lo, double hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
+#if FAST_TANH
+/* Cubic Hermite on a 1/16 grid; the derivative is 1 - tanh^2. */
+static double fast_tanh(double x) {
+    double a = fabs(x), u, v, t0, t1, d0, d1, h2, h3, r;
+    int k;
+    if (a >= 5.0) return tanh(x);
+    u = a * 16.0; k = (int)u; v = u - k;
+    t0 = tanh_table[k]; t1 = tanh_table[k+1];
+    d0 = (1.0 - t0*t0) * 0.0625; d1 = (1.0 - t1*t1) * 0.0625;
+    h2 = v*v; h3 = h2*v;
+    r = (2*h3 - 3*h2 + 1)*t0 + (h3 - 2*h2 + v)*d0 + (-2*h3 + 3*h2)*t1 + (h3 - h2)*d1;
+    return x < 0 ? -r : r;
+}
+#else
+#define fast_tanh tanh
+#endif
+
 static void normalize(double *real, double *imag) {
     double norm = 0.0;
     int i;
@@ -44,13 +61,28 @@ float fdprc_step(FDPRCState *s, float raw_input) {
     double accepted, delta, variance, z, total, weight_sum, drive, distance;
     double state_scale, excess, strength, weight, fraction, folded, fib;
     double obs[96], f[46], sum, output;
+#if FORECAST
+    double forecast_sum;
+#endif
     unsigned long long t = s->step;
     int i, j;
     if (!isfinite(x)) return NAN;
+#if FORECAST
+    if (t > 0) prediction = s->forecast;
+    else
+#endif
     if (s->accepted_count == 0) prediction = 0.0;
     else if (s->accepted_count == 1) prediction = s->accepted[2];
     else if (s->accepted_count == 2) prediction = 2*s->accepted[2]-s->accepted[1];
     else prediction = 3*s->accepted[2]-3*s->accepted[1]+s->accepted[0];
+#if FORECAST && FLAT_DAMPING_ON && FLAT_WINDOW > 0
+    if (t > 0) {
+        if (s->flat_count && fabs(x - s->flat_anchor) <= FLAT_TOL) {
+            if (s->flat_count + 1 >= FLAT_WINDOW && s->input_observations >= WARMUP)
+                prediction = FLAT_DAMPING*prediction + (1.0 - FLAT_DAMPING)*s->run_forecast;
+        } else s->run_forecast = prediction;
+    }
+#endif
     if (FLAT_WINDOW) {
         if (s->flat_count && fabs(x - s->flat_anchor) <= FLAT_TOL) s->flat_count++;
         else { s->flat_anchor = x; s->flat_count = 1; }
@@ -96,7 +128,7 @@ float fdprc_step(FDPRCState *s, float raw_input) {
             weight_sum += weight;
         }
     }
-    drive = tanh(total / weight_sum * INPUT_SCALE);
+    drive = fast_tanh(total / weight_sum * INPUT_SCALE);
     for (i = 0; i < FD_DIM; ++i) {
         double ar = s->real[i]-initial_real[i], ai = s->imag[i]-initial_imag[i];
         double tr = initial_real[i] + (win_real[i]*drive + 2*wquad_real[i]*drive*drive)/sqrt(FD_DIM);
@@ -155,8 +187,19 @@ float fdprc_step(FDPRCState *s, float raw_input) {
     f[42] = accepted*s->delays[1]; f[43] = accepted*s->delays[3];
     f[44] = accepted*s->delays[5]; f[45] = accepted*s->delays[9];
     sum = 0.0;
-    for (i = 0; i < 46; ++i)
-        sum += readout_w[i] * tanh(clamp((f[i]-feature_mean[i])/feature_std[i], -5, 5));
+#if FORECAST
+    forecast_sum = 0.0;
+#endif
+    for (i = 0; i < 46; ++i) {
+        double q = fast_tanh(clamp((f[i]-feature_mean[i])/feature_std[i], -5, 5));
+        sum += readout_w[i] * q;
+#if FORECAST
+        forecast_sum += forecast_w[i] * q;
+#endif
+    }
+#if FORECAST
+    s->forecast = forecast_sum + FORECAST_BIAS;
+#endif
     output = sum + READOUT_BIAS;
     s->step++;
     return (float)output;

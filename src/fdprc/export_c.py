@@ -25,11 +25,19 @@ def _array(name, values, ctype="double"):
     return f"static const {ctype} {name}[{len(values)}] = {{{rendered}}};"
 
 
-def export_to_c(reservoir, healing, scaler, readout, output_dir):
+def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readout=None,
+                flatline_damping=None, fast_tanh=True):
     """Export a fresh 32-component complex-mode reservoir and fitted readout.
 
     The streaming model uses the healer's local input extrapolation and a
-    same-step collect-compatible readout. It does not support external input
+    same-step collect-compatible readout. With ``forecast_readout`` (a fitted
+    46-feature one-step-ahead ``RidgeReadout`` sharing ``scaler``) the healer
+    instead screens each input against that readout's forecast from the previous
+    step, matching ``collect(..., forecaster=(scaler, forecast_readout))``.
+    ``flatline_damping`` (in [0, 1], requires ``forecast_readout``) blends the
+    forecast with the one made at the start of a flatline, as in ``collect``.
+    ``fast_tanh`` replaces the 46 feature ``tanh`` calls with a cubic-Hermite
+    table (maximum error about 1e-7). It does not support external input
     forecasts, the ECG template model, or a previously advanced state.
     """
     if (type(reservoir) is not FDReservoir or reservoir.dim != 32
@@ -54,6 +62,15 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir):
             or np.shape(readout.w) != (46,) or not np.isfinite(readout.w).all()
             or not np.isscalar(readout.bias) or not np.isfinite(readout.bias)):
         raise ValueError("readout must be a fitted scalar RidgeReadout with 46 features")
+    if forecast_readout is not None and (
+            type(forecast_readout) is not RidgeReadout or forecast_readout.w is None
+            or np.shape(forecast_readout.w) != (46,) or not np.isfinite(forecast_readout.w).all()
+            or not np.isscalar(forecast_readout.bias) or not np.isfinite(forecast_readout.bias)):
+        raise ValueError("forecast_readout must be a fitted scalar RidgeReadout with 46 features")
+    if flatline_damping is not None and (
+            forecast_readout is None or not np.isscalar(flatline_damping)
+            or not 0.0 <= flatline_damping <= 1.0):
+        raise ValueError("flatline_damping requires forecast_readout and must be in [0, 1]")
     taps = reservoir.delay_taps
     if not taps or max(taps) > 256:
         raise ValueError("requires between 1 and 256 maximum input delay")
@@ -78,6 +95,15 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir):
                    GAMMA_HEAL=healing.gamma_heal, FLAT_TOL=healing.flatline_tolerance,
                    READOUT_BIAS=readout.bias)
     constants += [f"#define {key} ({float(value).hex()})" for key, value in scalars.items()]
+    if forecast_readout is not None:
+        constants += [_array("forecast_w", forecast_readout.w),
+                      f"#define FORECAST_BIAS ({float(forecast_readout.bias).hex()})"]
+    constants += [f"#define FORECAST {int(forecast_readout is not None)}",
+                  f"#define FAST_TANH {int(bool(fast_tanh))}",
+                  f"#define FLAT_DAMPING_ON {int(flatline_damping is not None)}",
+                  f"#define FLAT_DAMPING ({float(flatline_damping or 0.0).hex()})"]
+    if fast_tanh:
+        constants.append(_array("tanh_table", np.tanh(np.arange(81) / 16.0)))
     constants += [f"#define WARMUP {healing.warmup}",
                   f"#define FLAT_WINDOW {healing.flatline_window}"]
     header = f"""#ifndef FDPRC_MODEL_H
@@ -89,7 +115,7 @@ typedef struct {{
     double real[FD_DIM], imag[FD_DIM], ref_real[FD_DIM], ref_imag[FD_DIM];
     double z_history[FD_HISTORY], delays[10], accepted[3];
     double input_mean, input_m2, input_innov_mean, input_var;
-    double state_mean, state_var, flat_anchor;
+    double state_mean, state_var, flat_anchor, forecast, run_forecast;
     unsigned long long step, input_count, input_observations, state_observations;
     unsigned long long flat_count;
     int accepted_count;
