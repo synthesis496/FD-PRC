@@ -12,7 +12,7 @@ import numpy as np
 from fdprc import CRunner, FDReservoir, FeatureScaler, HealingLayer, RidgeReadout, collect, export_to_c
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "examples"))
+sys.path.insert(0, str(ROOT / "experimental"))
 sys.path.insert(0, str(ROOT / "scripts"))
 from mitbih_benchmark import calibrate_step_threshold, corrupt, gate_scores, load_record
 from fig8_autonomous_attractor import StandardESN

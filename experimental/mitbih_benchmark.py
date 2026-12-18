@@ -16,7 +16,7 @@ from fdprc import FDReservoir, FeatureScaler, HealingLayer, RidgeReadout, collec
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "examples"))
+sys.path.insert(0, str(ROOT / "experimental"))
 from fig8_autonomous_attractor import StandardESN
 
 FIXTURE = ROOT / "examples" / "mitbih_100_excerpt.npz"

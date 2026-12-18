@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from fdprc import CRunner, FDReservoir, FeatureScaler, HealingLayer, RidgeReadout, collect, export_to_c
+from experimental.reservoir import ExperimentalReservoir
 
 
 def pipeline(seed=42, **healing_options):
@@ -128,8 +129,8 @@ def test_step_guard_matches_python_stream_and_reset(tmp_path, use_forecast,
 def test_export_rejects_unsupported_and_advanced_state(tmp_path):
     reservoir, healing, scaler, readout = pipeline()
     for option in ("mirror_folding", "smooth_envelope"):
-        unsupported = FDReservoir(multi_timescale=True, complex_modes=True, **{option: True})
-        with pytest.raises(ValueError, match=option):
+        unsupported = ExperimentalReservoir(multi_timescale=True, complex_modes=True, **{option: True})
+        with pytest.raises(ValueError, match="32-component"):
             export_to_c(unsupported, healing, scaler, readout, tmp_path)
     for invalid in (-0.5, np.nan, np.inf):
         healing.input_step_threshold = invalid

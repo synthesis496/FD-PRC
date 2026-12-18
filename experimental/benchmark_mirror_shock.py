@@ -6,7 +6,7 @@ import numpy as np
 
 from fdprc.data import FeatureScaler, collect, mackey_glass, narma10
 from fdprc.readout import RidgeReadout, rmse
-from fdprc.reservoir import FDReservoir
+from experimental.reservoir import ExperimentalReservoir
 
 
 def benchmark(seeds=range(5), length=600, train_len=449):
@@ -33,8 +33,8 @@ def benchmark(seeds=range(5), length=600, train_len=449):
             target = clean[1:]
             target_scale = np.std(target[train_len:])
             for label, options in configs.items():
-                reservoir = FDReservoir(seed=seed, multi_timescale=True, complex_modes=True,
-                                        **options)
+                reservoir = ExperimentalReservoir(seed=seed, multi_timescale=True,
+                                                  complex_modes=True, **options)
                 clean_features = collect(deepcopy(reservoir), clean, standardize=False)
                 bad_features = collect(deepcopy(reservoir), corrupted, standardize=False)
                 scaler = FeatureScaler().fit(clean_features[:train_len])

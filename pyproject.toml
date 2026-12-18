@@ -18,7 +18,6 @@ keywords = [
     "dynamical-systems",
     "neuromorphic-computing",
     "nonlinear-dynamics",
-    "quantum-computing",
 ]
 dependencies = [
     "numpy>=1.24",
@@ -45,3 +44,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 fdprc = ["_export_c_template.c"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

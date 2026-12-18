@@ -6,6 +6,7 @@ from fdprc.reservoir import (
     FIB_CACHE, FDNoFib, FDNoLimitCycle, FDNoMirror,
     FDReservoir, PHI, fibonacci_word,
 )
+from experimental.reservoir import ExperimentalReservoir
 
 
 def test_fibonacci_word_substitution():
@@ -55,7 +56,7 @@ def test_mirror_folding_is_an_involution():
 
 @pytest.mark.parametrize("dim", [4, 5])
 def test_dual_strand_projection_cancels_paired_common_mode(dim):
-    reservoir = FDReservoir(n_qudits=1, d=dim, mu=0.25, mirror_folding=True)
+    reservoir = ExperimentalReservoir(n_qudits=1, d=dim, mu=0.25, mirror_folding=True)
     primary = np.arange(dim) + 1j * np.arange(dim)[::-1]
     mirror = np.arange(dim)[::-1] * (1 + 2j)
     disturbance = np.linspace(-1, 1, dim) + 0.3j
@@ -75,7 +76,7 @@ def test_dual_strand_projection_cancels_paired_common_mode(dim):
 @pytest.mark.parametrize("options", [{}, {"multi_timescale": True},
                                      {"multi_timescale": True, "complex_modes": True}])
 def test_mirror_strand_follows_dynamics_and_stays_folded(options):
-    folded = FDReservoir(seed=4, mirror_folding=True, **options)
+    folded = ExperimentalReservoir(seed=4, mirror_folding=True, **options)
     ordinary = FDReservoir(seed=4, **options)
     for t, u in enumerate(np.linspace(-1, 1, 40)):
         folded.step(u, t)
@@ -86,10 +87,10 @@ def test_mirror_strand_follows_dynamics_and_stays_folded(options):
 
 
 def test_smooth_fibonacci_envelope_and_multiscale_drive():
-    reservoir = FDReservoir(smooth_envelope=True, multi_timescale=True)
+    reservoir = ExperimentalReservoir(smooth_envelope=True, multi_timescale=True)
     expected = sum(np.exp(-((2.5 - f) ** 2)) for f in np.unique(FIB_CACHE[:10]))
     assert reservoir._fib_time(2.5) == pytest.approx(expected)
-    smooth = FDReservoir(seed=9, smooth_envelope=True, multi_timescale=True)
+    smooth = ExperimentalReservoir(seed=9, smooth_envelope=True, multi_timescale=True)
     ordinary = FDReservoir(seed=9, multi_timescale=True)
     for t, u in enumerate(np.linspace(-1, 1, 20)):
         smooth.step(u, t)
@@ -97,7 +98,22 @@ def test_smooth_fibonacci_envelope_and_multiscale_drive():
     assert not np.allclose(smooth.psi, ordinary.psi)
     for option in ("mirror_folding", "smooth_envelope"):
         with pytest.raises(ValueError, match=option):
-            FDReservoir(**{option: 1})
+            ExperimentalReservoir(**{option: 1})
+
+
+@pytest.mark.parametrize("options", [{}, {"multi_timescale": True},
+                                     {"multi_timescale": True, "complex_modes": True}])
+def test_experimental_defaults_match_core(options):
+    core = FDReservoir(seed=4, **options)
+    experimental = ExperimentalReservoir(seed=4, **options)
+    for t, u in enumerate(np.linspace(-1, 1, 40)):
+        np.testing.assert_allclose(experimental.step(u, t), core.step(u, t))
+
+
+@pytest.mark.parametrize("option", ["mirror_folding", "smooth_envelope"])
+def test_core_rejects_experimental_options(option):
+    with pytest.raises(TypeError, match=option):
+        FDReservoir(**{option: True})
 
 
 def test_reservoir_state_remains_normalized_after_steps():
@@ -153,13 +169,11 @@ def test_complex_modes_can_be_selected_through_config():
     from fdprc.config import ExperimentConfig, ReservoirConfig, build_reservoir
 
     config = ExperimentConfig(reservoir=ReservoirConfig(
-        multi_timescale=True, complex_modes=True, mirror_folding=True, smooth_envelope=True,
+        multi_timescale=True, complex_modes=True,
     ))
     reservoir = build_reservoir(config)
     assert reservoir.complex_modes
     assert reservoir.multi_timescale
-    assert reservoir.mirror_folding
-    assert reservoir.smooth_envelope
 
 
 @pytest.mark.parametrize("kwargs", [{"gamma": 0}, {"spectral_radius": 0}])

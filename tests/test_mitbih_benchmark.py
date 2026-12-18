@@ -8,7 +8,7 @@ import pytest
 
 
 spec = importlib.util.spec_from_file_location(
-    "mitbih_benchmark", Path(__file__).resolve().parents[1] / "examples" / "mitbih_benchmark.py"
+    "mitbih_benchmark", Path(__file__).resolve().parents[1] / "experimental" / "mitbih_benchmark.py"
 )
 benchmark = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(benchmark)
