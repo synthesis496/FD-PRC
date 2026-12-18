@@ -8,16 +8,16 @@ static double clamp(double x, double lo, double hi) {
 }
 
 #if FAST_TANH
-/* Cubic Hermite on a 1/16 grid; the derivative is 1 - tanh^2. */
+/* Cubic Hermite on a 1/128 grid with precomputed coefficients. */
 static double fast_tanh(double x) {
-    double a = fabs(x), u, v, t0, t1, d0, d1, h2, h3, r;
+    double a = fabs(x), u, v, r;
+    const double *c;
     int k;
-    if (a >= 5.0) return tanh(x);
-    u = a * 16.0; k = (int)u; v = u - k;
-    t0 = tanh_table[k]; t1 = tanh_table[k+1];
-    d0 = (1.0 - t0*t0) * 0.0625; d1 = (1.0 - t1*t1) * 0.0625;
-    h2 = v*v; h3 = h2*v;
-    r = (2*h3 - 3*h2 + 1)*t0 + (h3 - 2*h2 + v)*d0 + (-2*h3 + 3*h2)*t1 + (h3 - h2)*d1;
+    if (a > 5.0) return tanh(x);
+    if (a == 5.0) return x < 0 ? -TANH_FIVE : TANH_FIVE;
+    u = a * 128.0; k = (int)u; v = u - k;
+    c = &tanh_coefficients[4*k];
+    r = ((c[3]*v + c[2])*v + c[1])*v + c[0];
     return x < 0 ? -r : r;
 }
 #else
@@ -25,24 +25,26 @@ static double fast_tanh(double x) {
 #endif
 
 static void normalize(double *real, double *imag) {
-    double norm = 0.0;
+    double norm = 0.0, inverse;
     int i;
     for (i = 0; i < FD_DIM; ++i) norm += real[i]*real[i] + imag[i]*imag[i];
     norm = sqrt(norm);
     if (!isfinite(norm) || norm <= 1e-12) {
         for (i = 0; i < FD_DIM; ++i) { real[i] = 1.0/sqrt(FD_DIM); imag[i] = 0.0; }
     } else {
-        for (i = 0; i < FD_DIM; ++i) { real[i] /= norm; imag[i] /= norm; }
+        inverse = 1.0 / norm;
+        for (i = 0; i < FD_DIM; ++i) { real[i] *= inverse; imag[i] *= inverse; }
     }
 }
 
 static int normalize_healed(double *real, double *imag) {
-    double norm = 0.0;
+    double norm = 0.0, inverse;
     int i;
     for (i = 0; i < FD_DIM; ++i) norm += real[i]*real[i] + imag[i]*imag[i];
     norm = sqrt(norm);
     if (!isfinite(norm) || norm < 1e-12) return 0;
-    for (i = 0; i < FD_DIM; ++i) { real[i] /= norm; imag[i] /= norm; }
+    inverse = 1.0 / norm;
+    for (i = 0; i < FD_DIM; ++i) { real[i] *= inverse; imag[i] *= inverse; }
     return 1;
 }
 
@@ -95,15 +97,18 @@ float fdprc_step(FDPRCState *s, float raw_input) {
 #endif
         scale = fmax(sqrt(fmax(s->input_var, 0.0)), 0.02);
         threshold = s->input_innov_mean + K_GATE * scale;
-        gate = s->input_observations >= WARMUP
-            ? 1.0/(1.0 + exp(-clamp((innovation-threshold)/scale, -60.0, 60.0))) : 0.0;
+        gate = 0.0;
+        if (s->input_observations >= WARMUP) {
+            double logit = clamp((innovation-threshold)/scale, -60.0, 60.0);
 #if STEP_GUARD
-        if (t > 0) {
-            double step_gate = 1.0/(1.0 + exp(-clamp(
-                (fabs(x - s->delays[0]) - STEP_THRESHOLD)/scale, -60.0, 60.0)));
-            gate = fmin(gate, step_gate);
-        }
+            if (t > 0) {
+                double step_logit = clamp(
+                    (fabs(x - s->delays[0]) - STEP_THRESHOLD)/scale, -60.0, 60.0);
+                logit = fmin(logit, step_logit);
+            }
 #endif
+            gate = 1.0/(1.0 + exp(-logit));
+        }
         if (gate < 0.5) {
             double bounded = fmin(innovation, s->input_innov_mean + 3.0*scale);
             delta = bounded - s->input_innov_mean;
@@ -159,14 +164,18 @@ float fdprc_step(FDPRCState *s, float raw_input) {
             s->real[i] += strength*(s->ref_real[i]-s->real[i]);
             s->imag[i] += strength*(s->ref_imag[i]-s->imag[i]);
         }
-        normalize(s->real, s->imag);
     } else {
         s->state_observations++;
-        fraction = fmod((double)t * phi, 1.0);
-        folded = fmod(fraction * phi, 1.0);
-        fib = ((t % 2) ? phi : 1.0)*(1.0-folded);
-        weight = s->state_observations <= WARMUP ? 1.0/s->state_observations
-                  : 0.05*(0.5+0.5*fib/phi);
+        if (s->state_observations <= WARMUP) {
+            weight = 1.0/s->state_observations;
+        } else {
+            fraction = (double)t * phi;
+            fraction -= floor(fraction);
+            folded = fraction * phi;
+            if (folded >= 1.0) folded -= 1.0;
+            fib = ((t % 2) ? phi : 1.0)*(1.0-folded);
+            weight = 0.05*(0.5+0.5*fib/phi);
+        }
         delta = distance - s->state_mean;
         s->state_mean += weight*delta;
         s->state_var = (1-weight)*(s->state_var + weight*delta*delta);

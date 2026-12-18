@@ -10,24 +10,28 @@ TAPS = (1, 2, 3, 5, 8, 13)
 
 @njit(cache=True)
 def esn_features(observed, weights, win):
-    """Same 32-state ESN and 46 features as the Python benchmark."""
+    """Collect 46 features from a 32- or 64-real-state ESN."""
+    dim = len(win)
+    if dim != 32 and dim != 64:
+        raise ValueError("ESN dimension must be 32 or 64")
     raw = np.empty((len(observed), 46))
-    state = np.zeros(32)
+    state = np.zeros(dim)
     delays = np.zeros(10)
-    obs = np.empty(96)
+    obs = np.empty(3 * dim)
     for i in range(len(observed)):
         state = np.tanh(weights @ state + win * observed[i])
-        for j in range(32):
+        for j in range(dim):
             obs[j] = state[j]
-            obs[32 + j] = abs(state[j])
-            obs[64 + j] = state[j] * state[j]
+            obs[dim + j] = abs(state[j])
+            obs[2*dim + j] = state[j] * state[j]
         for j in range(16):
             antisym, product = 0.0, 0.0
-            for k in range(3):
-                x, y = obs[3*j + k], obs[95 - 3*j - k]
+            for k in range(3 * dim // 32):
+                index = (3 * dim // 32) * j + k
+                x, y = obs[index], obs[3*dim - 1 - index]
                 antisym += 0.5 * (x - y)
                 product += x * y
-            raw[i, j], raw[i, 16+j] = antisym / 3.0, product / 3.0
+            raw[i, j], raw[i, 16+j] = antisym / (3 * dim // 32), product / (3 * dim // 32)
         for j in range(9, 0, -1):
             delays[j] = delays[j - 1]
         delays[0] = observed[i]

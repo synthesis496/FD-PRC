@@ -91,7 +91,7 @@ def run(output_dir):
         print(f"Python gate spike precision: {scores['tp']}/{scores['flagged']} overall, "
               f"{spike_scores['tp']}/{spike_scores['flagged']} excluding flatline detections; "
               f"recall {scores['tp']}/{scores['spike_samples']}")
-        if max_difference >= 1e-4:
+        if max_difference >= 1e-6:
             raise RuntimeError("C/Python equivalence threshold not met")
         if runner.state_size >= 10 * 1024:
             raise RuntimeError("state exceeds 10 KiB")
@@ -100,21 +100,23 @@ def run(output_dir):
     except ImportError:
         print("Numba unavailable; ESN inference comparison skipped.")
     else:
-        esn = StandardESN(dim=32, seed=42)
-        esn_features(observed[:1], esn.weights, esn.input_weights)
-        esn_train = esn_features(observed[:5000], esn.weights, esn.input_weights)
-        esn_scaler = FeatureScaler().fit(esn_train)
-        esn_readout = RidgeReadout(alpha=1.0).fit(esn_scaler.transform(esn_train), clean[:5000])
-        esn_times = []
-        for _ in range(7):
-            start = perf_counter()
-            esn_raw = esn_features(observed, esn.weights, esn.input_weights)
-            esn_prediction = esn_readout.predict(esn_scaler.transform(esn_raw))
-            esn_times.append(1000*(perf_counter()-start))
-        esn_ms = float(np.median(esn_times))
-        print(f"Numba ESN inference (warmed, median of 7): {esn_ms:.3f} ms; held-out RMSE "
-              f"{np.sqrt(np.mean((esn_prediction[5000:]-clean[5000:])**2)):.5f} mV; "
-              f"flatline RMSE {np.sqrt(np.mean((esn_prediction[dropouts]-clean[dropouts])**2)):.5f} mV")
+        for dim in (32, 64):
+            esn = StandardESN(dim=dim, seed=42)
+            esn_features(observed[:1], esn.weights, esn.input_weights)
+            esn_train = esn_features(observed[:5000], esn.weights, esn.input_weights)
+            esn_scaler = FeatureScaler().fit(esn_train)
+            esn_readout = RidgeReadout(alpha=1.0).fit(esn_scaler.transform(esn_train), clean[:5000])
+            esn_times = []
+            for _ in range(7):
+                start = perf_counter()
+                esn_raw = esn_features(observed, esn.weights, esn.input_weights)
+                esn_prediction = esn_readout.predict(esn_scaler.transform(esn_raw))
+                esn_times.append(1000*(perf_counter()-start))
+            esn_ms = float(np.median(esn_times))
+            print(f"Numba ESN ({dim} real states) inference (warmed, median of 7): "
+                  f"{esn_ms:.3f} ms; held-out RMSE "
+                  f"{np.sqrt(np.mean((esn_prediction[5000:]-clean[5000:])**2)):.5f} mV; "
+                  f"flatline RMSE {np.sqrt(np.mean((esn_prediction[dropouts]-clean[dropouts])**2)):.5f} mV")
 
 
 def main():
