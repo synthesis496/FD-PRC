@@ -9,11 +9,10 @@ import pytest
 pytest.importorskip("qiskit")
 pytest.importorskip("qiskit_aer")
 
-from fdprc import QuantumFDReservoir
-from fdprc.quantum import ibm_backend, nisq_noise_model
+from experimental.quantum import QuantumFDReservoir, ibm_backend, nisq_noise_model
 
 spec = importlib.util.spec_from_file_location(
-    "quantum_benchmark", Path(__file__).resolve().parents[1] / "examples" / "quantum_benchmark.py"
+    "quantum_benchmark", Path(__file__).resolve().parents[1] / "experimental" / "quantum_benchmark.py"
 )
 benchmark = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(benchmark)
@@ -197,7 +196,7 @@ def test_golden_echo_structure_and_static_z_phase_cancellation():
 def test_golden_echo_refocuses_coherent_aer_idle_error():
     from qiskit import QuantumCircuit, transpile
     from qiskit_aer import AerSimulator
-    from fdprc.quantum import nisq_noise_model
+    from experimental.quantum import nisq_noise_model
 
     simulator = AerSimulator(noise_model=nisq_noise_model(1000), max_parallel_threads=1)
     counts = []

@@ -9,8 +9,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from fdprc import FeatureScaler, QuantumFDReservoir, RidgeReadout, mackey_glass
-from fdprc.quantum import ibm_backend
+from fdprc import FeatureScaler, RidgeReadout, mackey_glass
+from experimental.quantum import QuantumFDReservoir, ibm_backend
 
 ROOT = Path(__file__).resolve().parents[1]
 

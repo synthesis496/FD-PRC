@@ -10,7 +10,7 @@ from copy import deepcopy
 
 import numpy as np
 
-from .healing import HealingLayer
+from fdprc.healing import HealingLayer
 
 
 def nisq_noise_model(memory_idle_ns=0):

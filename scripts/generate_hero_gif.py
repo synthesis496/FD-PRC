@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path
+import sys
 
 import matplotlib
 matplotlib.use("Agg")
@@ -9,10 +10,10 @@ import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
 import numpy as np
 
-from fdprc.demo import simulate_demo
-
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from experimental.demo import simulate_demo
+
 DEFAULT_OUTPUT = ROOT / "docs" / "figures" / "healing_demo.gif"
 
 

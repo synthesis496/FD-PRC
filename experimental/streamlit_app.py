@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from fdprc.demo import SIGNALS, simulate_demo
+from experimental.demo import SIGNALS, simulate_demo
 
 
 st.set_page_config(page_title="FD-PRC recovery explorer", layout="wide")

@@ -2,10 +2,10 @@
 
 import numpy as np
 
-from .data import collect, mackey_glass, narma10, sine_signal
-from .healing import HealingLayer
-from .readout import HebbianReadout
-from .reservoir import FDReservoir, IDENTITY_HEAL
+from fdprc.data import collect, mackey_glass, narma10, sine_signal
+from fdprc.healing import HealingLayer
+from fdprc.readout import HebbianReadout
+from fdprc.reservoir import FDReservoir, IDENTITY_HEAL
 
 
 SIGNALS = {

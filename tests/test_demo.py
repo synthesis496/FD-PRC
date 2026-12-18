@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fdprc import demo
+from experimental import demo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,7 +83,7 @@ def test_streamlit_demo_renders_and_reruns():
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
 
-    app = AppTest.from_file(str(ROOT / "examples" / "streamlit_app.py"), default_timeout=30)
+    app = AppTest.from_file(str(ROOT / "experimental" / "streamlit_app.py"), default_timeout=30)
     app.run()
     assert not app.exception
     app.selectbox[0].select("mackey_glass")

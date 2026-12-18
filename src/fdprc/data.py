@@ -140,7 +140,7 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
 
     Produces a tight 46-dimensional feature representation:
-    - 32 folded & mirror-cancelled quantum/photonic observables
+    - 32 pooled reservoir observables
     - 10 causal input delays
     - 4 multi-scale Fibonacci bilinear cross-terms u(t-F_a)*u(t-F_b)
 
