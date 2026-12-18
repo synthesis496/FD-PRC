@@ -89,6 +89,7 @@ and arithmetic are `double`. Measure speed, RAM and flash on the target.
 
 * `src/fdprc/` — core reservoir, healing, readout, data and C99 exporter.
 * `examples/` and `scripts/` — examples and reproducible benchmarks.
+* [`benchmarks/`](benchmarks/README.md) — paired multi-horizon fault recovery.
 * [`experimental/`](experimental/README.md) — quantum, paired-strand and
   envelope variants, template-hybrid ECG benchmark, and Streamlit app. These
   are outside the installed `fdprc` API and C99 export.
