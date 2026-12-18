@@ -1,0 +1,85 @@
+seed=00 settings={'gamma': 0.08, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.5371,clipped_ESN=0.6267 H=10:FD=0.4922,clipped_ESN=0.5812 H=20:FD=0.4392,clipped_ESN=0.4442
+seed=01 settings={'gamma': 0.2, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.2882,clipped_ESN=0.3700 H=10:FD=0.3316,clipped_ESN=0.4499 H=20:FD=0.2949,clipped_ESN=0.3256
+seed=02 settings={'gamma': 0.35, 'spectral_radius': 0.95, 'alpha': 0.05, 'flatline_damping': None} H=5:FD=0.4773,clipped_ESN=0.4802 H=10:FD=0.4703,clipped_ESN=0.5126 H=20:FD=0.5964,clipped_ESN=0.4879
+seed=03 settings={'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.2637,clipped_ESN=0.3759 H=10:FD=0.2642,clipped_ESN=0.4428 H=20:FD=0.1911,clipped_ESN=0.2841
+seed=04 settings={'gamma': 0.08, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3612,clipped_ESN=0.5609 H=10:FD=0.3274,clipped_ESN=0.5736 H=20:FD=0.2398,clipped_ESN=0.3188
+seed=05 settings={'gamma': 0.08, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.5012,clipped_ESN=0.3585 H=10:FD=0.5081,clipped_ESN=0.4107 H=20:FD=0.4983,clipped_ESN=0.2822
+seed=06 settings={'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 0.05, 'flatline_damping': None} H=5:FD=0.5120,clipped_ESN=0.4013 H=10:FD=0.4464,clipped_ESN=0.5083 H=20:FD=0.4223,clipped_ESN=0.4831
+seed=07 settings={'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 0.05, 'flatline_damping': None} H=5:FD=0.3136,clipped_ESN=0.3868 H=10:FD=0.2865,clipped_ESN=0.4246 H=20:FD=0.3375,clipped_ESN=0.3344
+seed=08 settings={'gamma': 0.35, 'spectral_radius': 0.9, 'alpha': 1.0, 'flatline_damping': None} H=5:FD=0.4350,clipped_ESN=0.3865 H=10:FD=0.3467,clipped_ESN=0.4031 H=20:FD=0.3213,clipped_ESN=0.1931
+seed=09 settings={'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 0.05, 'flatline_damping': None} H=5:FD=0.3504,clipped_ESN=0.3861 H=10:FD=0.3527,clipped_ESN=0.4514 H=20:FD=0.3564,clipped_ESN=0.3380
+seed=10 settings={'gamma': 0.08, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3207,clipped_ESN=0.3978 H=10:FD=0.3395,clipped_ESN=0.4675 H=20:FD=0.2213,clipped_ESN=0.3609
+seed=11 settings={'gamma': 0.08, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3585,clipped_ESN=0.4497 H=10:FD=0.3909,clipped_ESN=0.5257 H=20:FD=0.3934,clipped_ESN=0.5371
+seed=12 settings={'gamma': 0.35, 'spectral_radius': 0.9, 'alpha': 1.0, 'flatline_damping': None} H=5:FD=0.5181,clipped_ESN=0.5008 H=10:FD=0.4529,clipped_ESN=0.5633 H=20:FD=0.4457,clipped_ESN=0.6138
+seed=13 settings={'gamma': 0.08, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3852,clipped_ESN=0.4668 H=10:FD=0.4507,clipped_ESN=0.5343 H=20:FD=0.3758,clipped_ESN=0.4712
+seed=14 settings={'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.2841,clipped_ESN=0.4445 H=10:FD=0.3350,clipped_ESN=0.4944 H=20:FD=0.2780,clipped_ESN=0.3288
+seed=15 settings={'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3811,clipped_ESN=0.5186 H=10:FD=0.3470,clipped_ESN=0.5185 H=20:FD=0.2353,clipped_ESN=0.4091
+seed=16 settings={'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.5077,clipped_ESN=0.5625 H=10:FD=0.3795,clipped_ESN=0.5486 H=20:FD=0.3711,clipped_ESN=0.3043
+seed=17 settings={'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 1.0, 'flatline_damping': 0.25} H=5:FD=0.4702,clipped_ESN=0.3823 H=10:FD=0.4366,clipped_ESN=0.4430 H=20:FD=0.4394,clipped_ESN=0.2532
+seed=18 settings={'gamma': 0.35, 'spectral_radius': 0.95, 'alpha': 1.0, 'flatline_damping': None} H=5:FD=0.4096,clipped_ESN=0.4301 H=10:FD=0.3798,clipped_ESN=0.4941 H=20:FD=0.3202,clipped_ESN=0.3698
+seed=19 settings={'gamma': 0.08, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3059,clipped_ESN=0.4571 H=10:FD=0.3616,clipped_ESN=0.4335 H=20:FD=0.2664,clipped_ESN=0.2131
+seed=20 settings={'gamma': 0.2, 'spectral_radius': 0.9, 'alpha': 0.05, 'flatline_damping': None} H=5:FD=0.4333,clipped_ESN=0.3794 H=10:FD=0.3419,clipped_ESN=0.4834 H=20:FD=0.3774,clipped_ESN=0.3145
+seed=21 settings={'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 0.05, 'flatline_damping': 0.25} H=5:FD=0.4654,clipped_ESN=0.4995 H=10:FD=0.5786,clipped_ESN=0.5094 H=20:FD=0.5698,clipped_ESN=0.4588
+seed=22 settings={'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 0.05, 'flatline_damping': None} H=5:FD=0.4803,clipped_ESN=0.4893 H=10:FD=0.4999,clipped_ESN=0.5111 H=20:FD=0.3529,clipped_ESN=0.5125
+seed=23 settings={'gamma': 0.2, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': 0.25} H=5:FD=0.4612,clipped_ESN=0.4804 H=10:FD=0.4626,clipped_ESN=0.5187 H=20:FD=0.5836,clipped_ESN=0.3577
+seed=24 settings={'gamma': 0.35, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.4038,clipped_ESN=0.4104 H=10:FD=0.3472,clipped_ESN=0.4599 H=20:FD=0.3661,clipped_ESN=0.2836
+seed=25 settings={'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3341,clipped_ESN=0.4027 H=10:FD=0.3435,clipped_ESN=0.4673 H=20:FD=0.2826,clipped_ESN=0.3017
+seed=26 settings={'gamma': 0.2, 'spectral_radius': 0.9, 'alpha': 0.05, 'flatline_damping': None} H=5:FD=0.5440,clipped_ESN=0.6010 H=10:FD=0.4580,clipped_ESN=0.5366 H=20:FD=0.5199,clipped_ESN=0.5425
+seed=27 settings={'gamma': 0.35, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.5794,clipped_ESN=0.6178 H=10:FD=0.4523,clipped_ESN=0.6603 H=20:FD=0.3850,clipped_ESN=0.4134
+seed=28 settings={'gamma': 0.2, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3687,clipped_ESN=0.4328 H=10:FD=0.4302,clipped_ESN=0.5410 H=20:FD=0.3922,clipped_ESN=0.4727
+seed=29 settings={'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None} H=5:FD=0.3298,clipped_ESN=0.4061 H=10:FD=0.3844,clipped_ESN=0.4696 H=20:FD=0.3335,clipped_ESN=0.4861
+
+H=20 region NRMSE: mean over paired seeds
+clean: original FD=0.1598, tuned FD=0.1880, clipped ESN=0.1712
+spike_window: original FD=0.1492, tuned FD=0.1791, clipped ESN=0.1821
+flatline_only: original FD=1.1796, tuned FD=0.8817, clipped ESN=1.2505
+flatline_recovery: original FD=0.7203, tuned FD=0.6517, clipped ESN=0.4612
+flatline_window: original FD=0.9022, tuned FD=0.7502, clipped ESN=0.7876
+
+Training-validation H=20 NRMSE: marginal mean over other grid dimensions and seeds
+flatline_damping=0.25: 0.5994
+flatline_damping=None: 0.5215
+alpha=0.05: 0.5653
+alpha=1.0: 0.5611
+alpha=10.0: 0.5550
+gamma=0.08: 0.5483
+gamma=0.2: 0.5770
+gamma=0.35: 0.5561
+spectral_radius=0.7: 0.5817
+spectral_radius=0.9: 0.5481
+spectral_radius=0.95: 0.5516
+
+Selected settings: {"{'gamma': 0.08, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None}": 3, "{'gamma': 0.2, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None}": 1, "{'gamma': 0.35, 'spectral_radius': 0.95, 'alpha': 0.05, 'flatline_damping': None}": 1, "{'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None}": 1, "{'gamma': 0.08, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': None}": 4, "{'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 0.05, 'flatline_damping': None}": 2, "{'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 0.05, 'flatline_damping': None}": 2, "{'gamma': 0.35, 'spectral_radius': 0.9, 'alpha': 1.0, 'flatline_damping': None}": 2, "{'gamma': 0.08, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None}": 5, "{'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 1.0, 'flatline_damping': 0.25}": 1, "{'gamma': 0.35, 'spectral_radius': 0.95, 'alpha': 1.0, 'flatline_damping': None}": 1, "{'gamma': 0.2, 'spectral_radius': 0.9, 'alpha': 0.05, 'flatline_damping': None}": 2, "{'gamma': 0.35, 'spectral_radius': 0.7, 'alpha': 0.05, 'flatline_damping': 0.25}": 1, "{'gamma': 0.2, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': 0.25}": 1, "{'gamma': 0.35, 'spectral_radius': 0.95, 'alpha': 10.0, 'flatline_damping': None}": 1, "{'gamma': 0.35, 'spectral_radius': 0.9, 'alpha': 10.0, 'flatline_damping': None}": 1, "{'gamma': 0.2, 'spectral_radius': 0.7, 'alpha': 10.0, 'flatline_damping': None}": 1}
+
+Held-out NRMSE (mean +/- population SD):
+H=5 original FD: 0.4008 +/- 0.0767
+  spike recovery: 0.38, 120/120 recovered
+  flatline recovery: 14.10, 60/60 recovered
+H=5 tuned FD: 0.4127 +/- 0.0869
+  spike recovery: 1.02, 120/120 recovered
+  flatline recovery: 10.53, 60/60 recovered
+H=5 clipped ESN: 0.4554 +/- 0.0760
+  spike recovery: 4.67, 120/120 recovered
+  flatline recovery: 11.40, 60/60 recovered
+H=10 original FD: 0.4016 +/- 0.0730
+  spike recovery: 0.53, 120/120 recovered
+  flatline recovery: 15.97, 60/60 recovered
+H=10 tuned FD: 0.3999 +/- 0.0721
+  spike recovery: 2.58, 119/120 recovered
+  flatline recovery: 10.50, 60/60 recovered
+H=10 clipped ESN: 0.4979 +/- 0.0559
+  spike recovery: 6.52, 120/120 recovered
+  flatline recovery: 13.00, 60/60 recovered
+H=20 original FD: 0.4231 +/- 0.1115
+  spike recovery: 0.00, 120/120 recovered
+  flatline recovery: 13.22, 60/60 recovered
+H=20 tuned FD: 0.3736 +/- 0.1039
+  spike recovery: 0.05, 120/120 recovered
+  flatline recovery: 11.48, 60/60 recovered
+H=20 clipped ESN: 0.3832 +/- 0.1037
+  spike recovery: 0.66, 120/120 recovered
+  flatline recovery: 7.62, 60/60 recovered
+H=5 tuned FD minus clipped ESN: mean=-0.0427, p=0.006510, p_holm=0.013020
+H=10 tuned FD minus clipped ESN: mean=-0.0980, p=0.000010, p_holm=0.000030
+H=20 tuned FD minus clipped ESN: mean=-0.0096, p=0.643114, p_holm=0.643114
+Maximum C/Python difference: 1.19202449e-07

@@ -83,3 +83,81 @@ Holm-adjusted p-values for FD versus the raw/clipped ESN were
 H=20. At H=20 the clipped ESN had lower mean NRMSE. These Monte Carlo results
 and their interpretation are subject to the dependence and protocol
 limitations above.
+
+## H=20 diagnosis and exportable ablation
+
+The original benchmark used distinct scalers for the gate and output
+readouts. The C99 exporter accepts only **one shared scaler**, so that
+historical FD baseline cannot be exported exactly as written. The new
+ablation uses a shared scaler for both readouts and checks the generated C
+against Python. The original baseline is retained only for comparison.
+
+On seeds 0–29, the original H=20 mean per-seed NRMSE was 0.160 on clean
+origins and 0.149 in spike-plus-60-step-recovery windows, versus 0.171 and
+0.182 for the clipped ESN. In flatline-plus-recovery windows it was 0.902
+versus 0.788; within the flatlines alone it was 1.180 versus 1.251, but in
+the 60 origins after flatlines it was 0.720 versus 0.461. These are separate
+window RMSEs, not additive components. They implicate post-flatline
+recovery rather than proving a particular physical cause.
+
+Reproduce the exportable training-only search and both evaluations:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python benchmarks/03_multistep_ablation.py --output ablation.json
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python benchmarks/03_multistep_ablation.py --seed-start 30 --output ablation-extra.json
+```
+
+For each seed, normalization and the gate are fitted using only the first
+600 training samples. Three separately fault-injected versions of samples
+600–899 provide validation; each has two spikes and a 25-step flatline.
+The same underlying training segment is reused, so these are not independent
+time series. The H=20 readout is selected by mean validation NRMSE over all
+origins with targets available; all target labels, guard calibration and
+feature scaling used for selection remain inside the fit/validation prefix.
+The model is then refitted on all 900 training samples and evaluated on the
+unchanged held-out faults. Selection sees no held-out samples or labels.
+
+The 54-setting grid crosses gamma `{0.08, 0.2, 0.35}`, spectral radius
+`{0.7, 0.9, 0.95}`, horizon-readout ridge alpha `{0.05, 1, 10}`, and
+flatline damping `{0.25, None}`. The gate's one-step ridge alpha stays at 1.
+With `None`, the detected flatline feeds the previous one-step readout forecast
+back into the reservoir without blending toward the start-of-flatline
+forecast; this is recursive input recovery, not an H-step autonomous
+forecast. A separate direct ridge still predicts each horizon. The ablation
+does not independently measure phase preservation.
+
+Across seeds 0–29, marginal validation H=20 NRMSE averaged 0.522 without
+flatline damping versus 0.599 with 0.25 damping. Averaged over the other grid
+dimensions, alpha 0.05/1/10 gave 0.565/0.561/0.555; gamma
+0.08/0.2/0.35 gave 0.548/0.577/0.556; radius 0.7/0.9/0.95 gave
+0.582/0.548/0.552. These marginal associations are not isolated causal
+effects and do not show that stronger ridge regularization was over-damping
+the dynamics.
+
+| Seeds | H | Tuned FD NRMSE | Clipped ESN NRMSE | Holm-adjusted p |
+|---|---:|---:|---:|---:|
+| 0–29 | 5 | 0.4127 | 0.4554 | 0.0130 |
+| 0–29 | 10 | 0.3999 | 0.4979 | 0.00003 |
+| 0–29 | 20 | 0.3736 | 0.3832 | 0.6431 |
+| 30–59 | 5 | 0.4196 | 0.4439 | 0.2669 |
+| 30–59 | 10 | 0.4224 | 0.4844 | 0.0444 |
+| 30–59 | 20 | 0.4011 | 0.3595 | 0.2353 |
+
+The original-seed H=20 mean improved but its advantage was not significant,
+and it did not persist on the additional seeds. Thus an across-horizon
+advantage is **not established**. The first, single-validation-scenario
+version of this search was evaluated on seeds 0–29 before the validation
+protocol was revised; results on those seeds are exploratory even though
+individual configuration selection used only training data. Seeds 30–59
+were run after freezing the revised procedure, but their underlying
+deterministic trajectory segments may overlap with earlier segments. Broader
+independent time series are needed for a stronger conclusion.
+
+Every selected configuration and horizon in both 30-seed runs was compiled
+as C99 and replayed over the same float32 stream; the maximum absolute
+Python/C prediction difference was 1.20e-7. The
+[initial single-scenario log](03_single_validation_results.txt),
+[revised original-seed log](03_multistep_seeds0_results.txt), and
+[additional-seed log](03_multistep_seeds30_results.txt) include per-seed
+choices, recovery summaries and paired tests. `--output` also saves the full
+training-validation grid and per-event outcomes as JSON.
