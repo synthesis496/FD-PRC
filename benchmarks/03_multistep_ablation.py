@@ -132,7 +132,7 @@ def score_regions(prediction, truth, events, horizon=20):
             for name, mask in masks.items()}
 
 
-def evaluate(seed, verify_c=True):
+def evaluate(seed, verify_c=True, fast_tanh=False):
     truth, sensor, events = benchmark.make_trial(seed)
     selected, validation = select_settings(truth[:benchmark.TRAIN_END],
                                            sensor[:benchmark.TRAIN_END], seed)
@@ -153,10 +153,10 @@ def evaluate(seed, verify_c=True):
             with tempfile.TemporaryDirectory(prefix="fdprc-ablation-") as directory:
                 export_to_c(reservoir, healer, scaler, readout, directory,
                             forecast_readout=forecaster,
-                            flatline_damping=selected.flatline_damping, fast_tanh=False)
+                            flatline_damping=selected.flatline_damping, fast_tanh=fast_tanh)
                 c_prediction = CRunner(directory).process(sensor)
             difference = float(np.max(np.abs(c_prediction - prediction)))
-            if difference >= 1e-4:
+            if difference >= 1e-6:
                 raise RuntimeError(f"C/Python mismatch for seed {seed}, H={horizon}: {difference}")
             c_max_errors[horizon] = difference
 
@@ -194,12 +194,14 @@ def main():
                         help="first paired seed (default: 0)")
     parser.add_argument("--permutations", type=int, default=100000)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--fast-tanh", action="store_true",
+                        help="verify the default table-based C99 model instead of libm")
     args = parser.parse_args()
     if args.seeds < 1 or args.permutations < 1 or args.seed_start < 0:
         parser.error("--seeds and --permutations must be positive and --seed-start non-negative")
     trials = []
     for seed in range(args.seed_start, args.seed_start + args.seeds):
-        trial = evaluate(seed)
+        trial = evaluate(seed, fast_tanh=args.fast_tanh)
         trials.append(trial)
         print(f"seed={seed:02d} settings={trial['selected']} "
               + " ".join(
@@ -244,7 +246,8 @@ def main():
           f"{max(v for t in trials for v in t['c_max_errors'].values()):.9g}")
     if args.output:
         args.output.write_text(json.dumps({"trials": trials, "comparisons": comparisons,
-                                           "permutations": args.permutations}, indent=2) + "\n")
+                                           "permutations": args.permutations,
+                                           "fast_tanh": args.fast_tanh}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

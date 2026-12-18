@@ -39,7 +39,7 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     A positive ``healing.input_step_threshold`` enables the same step-change
     guard as Python from the first input; calibrate it using training data only.
     ``fast_tanh`` replaces the 46 feature ``tanh`` calls with a cubic-Hermite
-    table (maximum error about 1e-7). It does not support external input
+    table (maximum error about 1e-10). It does not support external input
     forecasts or a previously advanced state.
     """
     if (type(reservoir) is not FDReservoir or reservoir.dim != 32
@@ -111,7 +111,16 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
                   f"#define FLAT_DAMPING_ON {int(flatline_damping is not None)}",
                   f"#define FLAT_DAMPING ({float(flatline_damping or 0.0).hex()})"]
     if fast_tanh:
-        constants.append(_array("tanh_table", np.tanh(np.arange(81) / 16.0)))
+        points = np.tanh(np.arange(641) / 128.0)
+        slopes = (1.0 - points * points) / 128.0
+        left, right = points[:-1], points[1:]
+        d0, d1 = slopes[:-1], slopes[1:]
+        coefficients = np.column_stack((
+            left, d0, 3 * (right - left) - 2 * d0 - d1,
+            2 * (left - right) + d0 + d1,
+        ))
+        constants.append(_array("tanh_coefficients", coefficients))
+        constants.append(f"#define TANH_FIVE ({float(points[-1]).hex()})")
     constants += [f"#define WARMUP {healing.warmup}",
                   f"#define FLAT_WINDOW {healing.flatline_window}"]
     header = f"""#ifndef FDPRC_MODEL_H

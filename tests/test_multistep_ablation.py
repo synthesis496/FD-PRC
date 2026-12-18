@@ -79,4 +79,17 @@ def test_forecast_feedback_matches_c99_during_flatline(tmp_path, damping):
     export_to_c(reservoir, healer, scaler, readout, tmp_path,
                 forecast_readout=forecaster, flatline_damping=damping, fast_tanh=False)
     np.testing.assert_allclose(CRunner(tmp_path).process(sensor), readout.predict(features),
-                               rtol=0, atol=1e-4)
+                               rtol=0, atol=1e-6)
+
+
+def test_table_export_preserves_sensitive_closed_loop_forecast(tmp_path):
+    if not (shutil.which("gcc") or shutil.which("clang")):
+        pytest.skip("C compiler unavailable")
+    truth, sensor, _ = ablation.benchmark.make_trial(51)
+    sensor = sensor.astype(np.float32)
+    features, reservoir, healer, scaler, forecast = ablation.fd_features(
+        sensor, truth, 900, 51, gamma=0.08, radius=0.95, damping=None)
+    readout = ablation.fit_readout(features, truth, 900, 10, 10.0)
+    export_to_c(reservoir, healer, scaler, readout, tmp_path, forecast_readout=forecast)
+    np.testing.assert_allclose(CRunner(tmp_path).process(sensor), readout.predict(features),
+                               rtol=0, atol=1e-6)

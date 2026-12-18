@@ -10,10 +10,17 @@ simulations are not evidence of a physical device or clinical utility.
 
 On one Figure 8 seed, complex-mode FD achieved linear/quadratic memory
 capacities of 18.494/5.226 with 32 complex states, versus 9.724/3.480 for a
-64-real-state ESN. In one simulated shock-recovery sequence, first-20-step MAE
-was 0.0995 with adaptive healing and 0.1234 without it. These are limited
-measurements, not general performance guarantees; see [RESULTS.md](RESULTS.md)
-for protocols, comparisons and limitations.
+64-real-state ESN: about 1.9× linear and 1.5× quadratic capacity at equal
+state DOF. This is one tuned seed pair, not a general guarantee.
+
+On 30 additional simulated Mackey–Glass fault seeds, training-selected FD had
+lower mean NRMSE than a 64-real-state clipped ESN at H=5 (0.420 vs 0.444)
+and H=10 (0.422 vs 0.484), but higher at H=20 (0.401 vs 0.360). The H=5
+difference was not statistically significant after Holm correction; H=10
+was (adjusted p=0.044). Scores include clean and faulty periods and do not
+establish a general recovery-time advantage. Trajectory segments may
+overlap. See [RESULTS.md](RESULTS.md) and
+[benchmark details](benchmarks/README.md) for limitations.
 
 ## Install and train
 
@@ -78,6 +85,12 @@ closed-loop features using `collect(..., forecaster=(scaler, forecast))`.
 `flatline_damping` requires that forecaster and must match training. The
 feature `tanh` uses a lookup table by default; `fast_tanh=False` uses libm.
 External forecasts and experimental models are not exported.
+
+On one host, the optimized guarded C99 model took 5.120 ms per 10,000 samples
+versus 11.703 ms for a 64-real-state Numba ESN without healing. These are
+host-specific inference measurements, not MCU timings. The faster lookup
+adds approximately 20 KiB of read-only coefficients; target placement and
+flash/RAM use must be measured.
 
 For embedded use, compile `model/fdprc_model.c` as C99 with the math library,
 allocate `FDPRCState`, call `fdprc_init(&state)` once and `fdprc_step(&state,

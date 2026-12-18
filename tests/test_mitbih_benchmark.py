@@ -255,13 +255,14 @@ def test_compiled_backend_matches_python_and_ignores_test_targets(calibrate_gate
     np.testing.assert_array_equal(compiled[0], altered[0])
 
 
-def test_compiled_esn_matches_unmodified_collect():
+@pytest.mark.parametrize("dim", [32, 64])
+def test_compiled_esn_matches_unmodified_collect(dim):
     pytest.importorskip("numba")
     from _mitbih_numba import esn_features
 
     inputs = np.random.default_rng(42).normal(size=300)
-    esn = benchmark.StandardESN(dim=32, seed=42)
+    esn = benchmark.StandardESN(dim=dim, seed=42)
     accelerated = esn_features(inputs, esn.weights, esn.input_weights)
-    expected = benchmark.collect(benchmark.StandardESN(dim=32, seed=42),
+    expected = benchmark.collect(benchmark.StandardESN(dim=dim, seed=42),
                                  inputs, standardize=False)
     np.testing.assert_allclose(accelerated, expected, rtol=1e-10, atol=1e-12)

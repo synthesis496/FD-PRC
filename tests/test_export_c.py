@@ -35,7 +35,7 @@ def test_compiled_stream_matches_python_and_resets(tmp_path, seed, flatline_wind
     raw = collect(deepcopy(reservoir), inputs, heal=deepcopy(healing), standardize=False)
     expected = readout.predict(scaler.transform(raw))
     actual = runner.process(inputs)
-    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-5)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
     assert runner.state_size < 10 * 1024
     runner.reset()
     chunks = np.concatenate((runner.process(inputs[:911]),
@@ -67,17 +67,44 @@ def test_forecast_readout_stream_matches_python(tmp_path):
     raw = collect(deepcopy(reservoir), inputs, heal=deepcopy(healing), standardize=False,
                   forecaster=(scaler, forecast), flatline_damping=0.25)
     expected = readout.predict(scaler.transform(raw))
-    np.testing.assert_allclose(CRunner(tmp_path).process(inputs), expected, rtol=0, atol=1e-4)
+    np.testing.assert_allclose(CRunner(tmp_path).process(inputs), expected, rtol=0, atol=1e-6)
     initial_flatline = np.zeros(100, dtype=np.float32)
     raw = collect(deepcopy(reservoir), initial_flatline, heal=deepcopy(healing),
                   standardize=False, forecaster=(scaler, forecast), flatline_damping=0.25)
     expected = readout.predict(scaler.transform(raw))
     np.testing.assert_allclose(CRunner(tmp_path).process(initial_flatline), expected,
-                               rtol=0, atol=1e-4)
+                               rtol=0, atol=1e-6)
     with pytest.raises(ValueError, match="flatline_damping"):
         export_to_c(reservoir, healing, scaler, readout, tmp_path, flatline_damping=0.25)
     with pytest.raises(ValueError, match="forecast_readout"):
         export_to_c(reservoir, healing, scaler, readout, tmp_path, forecast_readout=RidgeReadout())
+
+
+@pytest.mark.parametrize("input_scale", [0.25, 50.0])
+@pytest.mark.parametrize("fast_tanh", [False, True])
+def test_export_matches_python_with_large_drives_and_forecast(tmp_path, input_scale, fast_tanh):
+    if not (shutil.which("gcc") or shutil.which("clang")):
+        pytest.skip("C compiler unavailable")
+    reservoir = FDReservoir(seed=17, multi_timescale=True, complex_modes=True,
+                            input_scale=input_scale, delay_taps=(1, 5, 13))
+    healing = HealingLayer(reservoir.psi, adaptive=True, flatline_window=3,
+                           input_step_threshold=0.5)
+    t = np.arange(1200)
+    inputs = (0.25 * np.sin(t * 0.1) + 0.1 * np.cos(t * 0.023)).astype(np.float32)
+    inputs[700] += 3
+    inputs[900:925] = inputs[899]
+    train_raw = collect(deepcopy(reservoir), inputs[:600], heal=deepcopy(healing),
+                        standardize=False)
+    scaler = FeatureScaler().fit(train_raw)
+    train = scaler.transform(train_raw)
+    readout = RidgeReadout(alpha=1).fit(train, inputs[:600])
+    forecast = RidgeReadout(alpha=1).fit(train[:-1], inputs[1:600])
+    raw = collect(deepcopy(reservoir), inputs, heal=deepcopy(healing),
+                  standardize=False, forecaster=(scaler, forecast), flatline_damping=0.25)
+    export_to_c(reservoir, healing, scaler, readout, tmp_path, forecast_readout=forecast,
+                flatline_damping=0.25, fast_tanh=fast_tanh)
+    np.testing.assert_allclose(CRunner(tmp_path).process(inputs),
+                               readout.predict(scaler.transform(raw)), rtol=0, atol=1e-6)
 
 
 @pytest.mark.parametrize("use_forecast", [False, True])
@@ -111,7 +138,7 @@ def test_step_guard_matches_python_stream_and_reset(tmp_path, use_forecast,
     expected = readout.predict(scaler.transform(raw))
     runner = CRunner(tmp_path)
     actual = runner.process(inputs)
-    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-4)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-6)
     assert any(python_healing.input_gate_history[i] >= 0.5 for i in range(70, 73))
     if flatline_window:
         assert all(python_healing.flatline_history[122:135])

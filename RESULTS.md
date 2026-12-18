@@ -73,6 +73,25 @@ For the seed 7 / 11 protocol in Figure 8, the 64-real-state ESN yields linear ca
 
 **Equal-DOF comparison.** `scripts/fig8_autonomous_attractor.py` also runs a 32-complex-component FD (`n_qudits=8`, 64 real coordinates, complex modes, same seeds and protocol) against the 64-real-state ESN. FD-PRC reaches linear/quadratic capacity **18.494/5.226** versus **9.724/3.480** for the ESN, so the advantage persists at equal real degrees of freedom but is smaller than the 64-complex comparison (about 1.9×/1.5× rather than 3.3×/3.2×). It is one seed pair, and parameters were tuned on this benchmark. For the optimized FD, the lag-40 linear squared correlation is 0.361; with `delay_taps=()` its total linear/quadratic capacities are 35.192/31.936 on this seed. State norms remained 1 and both initial-state trajectories converged on the three tested streams; these observations are empirical and the parameter choices were tuned on this benchmark.
 
+## Multi-horizon fault recovery
+
+The [paired fault benchmark](benchmarks/README.md) compares 32-complex-state
+FD with an equal-DOF 64-real-state ESN under spikes and 25-step flatlines.
+The C99-exportable FD settings are selected on a chronological training
+split; H=5, 10 and 20 use separate direct readouts, not blind H-step rollouts.
+On the additional 30 seeds (30–59), mean NRMSE for FD versus the clipped ESN
+was **0.4196 vs 0.4439** at H=5, **0.4224 vs 0.4844** at H=10, and
+**0.4011 vs 0.3595** at H=20. Holm-adjusted paired p-values were 0.2669,
+0.0444 and 0.2353 respectively. H=5 is not significant at 0.05 and the H=20
+mean favors the ESN; an advantage at every horizon is not established.
+
+These are overall forecast scores, including clean periods, not isolated
+fault-recovery times. The underlying deterministic trajectory segments may
+overlap, equal state DOF does not equal total model complexity, and this one
+synthetic protocol cannot establish general superiority. Full per-event
+recovery summaries, training-only ablations, and earlier exploratory results
+are recorded in [benchmarks/README.md](benchmarks/README.md).
+
 ## Simulated sensor blackout
 
 `scripts/fig9_sensor_blackout.py` uses one seeded noisy Mackey-Glass stream, a 20-step input blackout and three signed amplitude-5 impulses. Both models receive the same corrupted input and one-pass Hebbian updates; clean next-step targets are revealed after each prediction, including during the blackout. This supervised simulation is not an unsupervised or physical-hardware demonstration. FD-PRC uses 32 complex state components, multi-timescale dynamics, and healing; the ESN uses 32 real components.
@@ -205,12 +224,51 @@ On a shared AMD EPYC 9V74, GCC 13.3, `-std=c99 -O3 -march=native`, Python 3.12 a
 | C99 FD + ridge forecast + flatline damping (libm `tanh`) | 0.07108 | 0.46916 | 12.243 |
 | C99 FD + ridge forecast + flatline damping (table `tanh`) | 0.07108 | 0.46916 | 7.609 |
 | C99 FD + ridge forecast + damping + step guard (table `tanh`) | 0.06563 | 0.46912 | 7.557 |
-| Numba ESN | 0.06674 | 0.46383 | 6.131 |
+| Numba ESN (32 real states) | 0.06674 | 0.46383 | 6.131 |
 | Python FD + local adaptive healing | 0.28635 | 0.45152 | 415.525 |
 | Python FD + ridge forecast + damping + step guard | 0.06563 | 0.46912 | 768.375 |
 
-C and ESN times are medians of seven warmed runs; Python is one run. All three are inference-only with fitted weights and a fresh state, including feature scaling and readout. C timing includes bulk ctypes transfer; Python includes creation of fresh copies. Training, data loading, compilation, JIT compilation and scoring are excluded. The earlier **8.8 ms** ESN result includes setup and training and is not directly comparable. The C engine remains slower than the measured ESN and its guarded flatline RMSE is slightly worse, although held-out RMSE is slightly lower on this single record. Of the samples flagged by the unguarded and guarded Python reference gates, 18/68 and 18/57 are spikes respectively; excluding independently detected flatlines these are 18/29 and 18/18, with 18/18 spike recall for both. These counts are from Python, not instrumented C. The guard may miss smaller or gradual faults; the benchmark does not establish a general advantage. Timings are host-specific and do not establish MCU performance.
+C and ESN times are medians of seven warmed runs; Python is one run. All three are inference-only with fitted weights and a fresh state, including feature scaling and readout. C timing includes bulk ctypes transfer; Python includes creation of fresh copies. Training, data loading, compilation, JIT compilation and scoring are excluded. The earlier **8.8 ms** ESN result includes setup and training and is not directly comparable. In this historical run the C engine was slower than the 32-real-state ESN, which is not an equal-DOF comparison; see the optimized measurements below. Its guarded flatline RMSE was slightly worse, although held-out RMSE was slightly lower on this single record. Of the samples flagged by the unguarded and guarded Python reference gates, 18/68 and 18/57 are spikes respectively; excluding independently detected flatlines these are 18/29 and 18/18, with 18/18 spike recall for both. These counts are from Python, not instrumented C. The guard may miss smaller or gradual faults; the benchmark does not establish a general advantage. Timings are host-specific and do not establish MCU performance.
 
 With float32-quantized inputs, maximum absolute C/Python output difference over all 10,000 samples was **3.37e-7** for the guarded table model and **3.96e-7** for the unguarded table model, below 1e-4. This is numerical equivalence, not a claim of bitwise identity. The generated `FDPRCState` was **1,360 bytes** (1.33 KiB); the guarded host shared-library file was **27.98 KiB**, not an MCU firmware image. The state alone is not total RAM: caller stack, math-library usage, startup, ABI and other application data are excluded. Constants and code use additional flash. A microcontroller build and target-specific RAM, binary size and timing have not been measured.
 
 The generated C source has no heap allocation and uses C99 plus `<math.h>`. It supports only fresh 32-component complex multi-timescale reservoirs with no limit-cycle feedback, positive nonempty input delays up to 256, a fresh adaptive healer, and fitted 46-feature scaler and scalar ridge readout. An optional fixed `input_step_threshold` uses the previous accepted input, while flatline detection remains independent. It fixes the Python step size at the `collect` default 0.1 and uses float I/O with double internal state. Unsupported configurations are rejected. Compile and test with your target's math library and compiler; `CRunner` is a host-only convenience. Reproduce the host comparison with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 python examples/edge_c_benchmark.py`; install the optional `accelerated` extra for the ESN comparison, and pass `--output-dir model` to retain the generated source and header.
+
+### Optimized host run (2026-12-18)
+
+On the same shared AMD EPYC 9V74 host class, GCC 13.3 with `-O3
+-march=native`, Python 3.12.3, NumPy 2.5.5 and Numba 0.68.1, the same
+single-record protocol produced the following medians of seven warmed
+inference runs:
+
+| Model | 10,000 samples (ms) | Held-out RMSE (mV) | Flatline RMSE (mV) |
+|---|---:|---:|---:|
+| C99 FD, guarded forecast, before optimization | 7.527 | 0.06563 | 0.46912 |
+| C99 FD, guarded forecast, optimized | 5.120 | 0.06563 | 0.46912 |
+| Numba ESN, 32 real states | 6.416 | 0.06674 | 0.46383 |
+| Numba ESN, 64 real states (equal state DOF) | 11.703 | 0.06706 | 0.43996 |
+
+Both ESNs are ungated and use 46 collected features with a fitted scaler and
+readout; the FD model additionally runs adaptive healing and a forecast
+readout. These are different model implementations, and the 32-state result
+is included only to compare with the historical timing. They are host
+measurements, not MCU measurements or proof of a general speed advantage.
+The 64-state ESN had lower flatline RMSE on this record.
+
+The inner loop combines the two sigmoid gates, removes redundant
+normalization and remainder operations, and uses precomputed cubic-Hermite
+coefficients for the default bounded `tanh`. The guarded ECG model's maximum
+absolute C/Python difference was **2.97e-8** over 10,000 float32 inputs.
+Across the 180 selected multi-horizon model/seed combinations, the maximum
+was **1.20e-7**; all were below 1e-6. This is a measurement on those streams,
+not a universal error guarantee: float32 output rounding and sensitive
+closed-loop threshold decisions can produce larger differences elsewhere.
+To repeat the table-path check, run `benchmarks/03_multistep_ablation.py
+--fast-tanh` for seeds 0–29 and again with `--seed-start 30` for seeds 30–59.
+
+`FDPRCState` remains **1,360 bytes**; it is not total RAM. The interpolation
+coefficients occupy **20 KiB** of read-only constants (previously 648 bytes
+for the table); the guarded host shared library was **47.88 KiB** versus
+27.98 KiB in the historical run. Actual flash/RAM placement, stack use,
+latency and power must be measured on the target. Use `fast_tanh=False` for
+libm `tanh` without the coefficient table, with a different speed tradeoff.
