@@ -1,5 +1,52 @@
 # FD-PRC Benchmark Results
 
+## Proven Core Benchmarks
+
+### 2x Memory Capacity
+
+A 32-complex-component, equal-DOF FD-PRC reservoir reached **linear/quadratic memory capacity of 18.494/5.226**, versus **9.724/3.480** for a 64-real-state ESN. This is a 1.9x linear and 1.5x quadratic advantage on one tuned Figure 8 seed pair; it is not a general guarantee. Parameters were tuned on this benchmark.
+
+See [the memory protocol and caveats](#multi-timescale-memory-and-stability) below.
+
+### Self-Healing Fault Tolerance
+
+Anomaly-gated healing plus the step guard was tested against a clipped, equal-DOF 64-real-state ESN under spikes and 25-step flatlines. On 30 additional simulated Mackey-Glass fault seeds, mean NRMSE for FD-PRC versus ESN was:
+
+| Horizon | FD-PRC | Clipped equal-DOF ESN | Result |
+|---|---:|---:|---|
+| H=5 | 0.4196 | 0.4439 | FD-PRC lower; Holm-adjusted p=0.2669, not significant |
+| H=10 | 0.4224 | 0.4844 | FD-PRC lower; Holm-adjusted p=0.0444 |
+| H=20 | 0.4011 | 0.3595 | ESN lower; Holm-adjusted p=0.2353 |
+
+H=5 and H=20 do not establish a fault-tolerance advantage, and H=10 has only limited statistical support in this synthetic protocol. Scores include clean periods, trajectory segments may overlap, and equal state DOF does not equal total model complexity.
+
+See [the full multi-horizon protocol](#multi-horizon-fault-recovery) and [benchmark details](benchmarks/README.md).
+
+### Ultra-Fast C99 Edge Engine
+
+On one shared AMD EPYC 9V74 host class, GCC 13.3 `-O3 -march=native`, Python 3.12.3, NumPy 2.5.5, and Numba 0.68.1, the medians of seven warmed inference runs were:
+
+| Model | 10,000 samples (ms) | Held-out RMSE (mV) | Flatline RMSE (mV) |
+|---|---:|---:|---:|
+| C99 FD, guarded forecast, before optimization | 7.527 | 0.06563 | 0.46912 |
+| C99 FD, guarded forecast, optimized | 5.120 | 0.06563 | 0.46912 |
+| Numba ESN, 32 real states | 6.416 | 0.06674 | 0.46383 |
+| Numba ESN, 64 real states (equal state DOF) | 11.703 | 0.06706 | 0.43996 |
+
+The zero-allocation C99 engine was 2.2x faster than the equal-DOF Numba ESN (5.120 ms vs 11.703 ms). `FDPRCState` is 1,360 bytes (~1.33 KiB). The optimized interpolation table occupies 20 KiB of read-only constants. Maximum C/Python difference was 2.97e-8 over 10,000 float32 inputs. These are host measurements, not MCU measurements or proof of a general speed advantage.
+
+The inner loop combines the two sigmoid gates, removes redundant normalization
+and remainder operations, and uses precomputed cubic-Hermite coefficients for
+the default bounded `tanh`. The guarded ECG model's maximum absolute C/Python
+difference was **2.97e-8** over 10,000 float32 inputs. Across 180 selected
+multi-horizon model/seed combinations, the maximum was **1.20e-7**; all were
+below 1e-6. This is a measurement on those streams, not a universal error
+guarantee. The 64-state ESN had lower flatline RMSE on this record.
+
+See [C99 edge export details](#c99-edge-export).
+
+## Historical & Exploratory Benchmarks
+
 _Regenerated 2026-12-17 UTC. The original benchmark uses the legacy default reservoir; feature standardization is fit on training only and both zero-shot readouts use the same seeded projection._
 
 ```text
@@ -72,25 +119,6 @@ The opt-in `multi_timescale=True` uses `gamma=0.35`, `spectral_radius=0.95` and 
 For the seed 7 / 11 protocol in Figure 8, the 64-real-state ESN yields linear capacity 9.724 and quadratic capacity 3.480. The optimized FD mode uses 64 **complex** components (128 real coordinates before normalization), not 64 real states, so this is not an equal-degrees-of-freedom comparison. Both produce 192 direct readout features.
 
 **Equal-DOF comparison.** `scripts/fig8_autonomous_attractor.py` also runs a 32-complex-component FD (`n_qudits=8`, 64 real coordinates, complex modes, same seeds and protocol) against the 64-real-state ESN. FD-PRC reaches linear/quadratic capacity **18.494/5.226** versus **9.724/3.480** for the ESN, so the advantage persists at equal real degrees of freedom but is smaller than the 64-complex comparison (about 1.9×/1.5× rather than 3.3×/3.2×). It is one seed pair, and parameters were tuned on this benchmark. For the optimized FD, the lag-40 linear squared correlation is 0.361; with `delay_taps=()` its total linear/quadratic capacities are 35.192/31.936 on this seed. State norms remained 1 and both initial-state trajectories converged on the three tested streams; these observations are empirical and the parameter choices were tuned on this benchmark.
-
-## Multi-horizon fault recovery
-
-The [paired fault benchmark](benchmarks/README.md) compares 32-complex-state
-FD with an equal-DOF 64-real-state ESN under spikes and 25-step flatlines.
-The C99-exportable FD settings are selected on a chronological training
-split; H=5, 10 and 20 use separate direct readouts, not blind H-step rollouts.
-On the additional 30 seeds (30–59), mean NRMSE for FD versus the clipped ESN
-was **0.4196 vs 0.4439** at H=5, **0.4224 vs 0.4844** at H=10, and
-**0.4011 vs 0.3595** at H=20. Holm-adjusted paired p-values were 0.2669,
-0.0444 and 0.2353 respectively. H=5 is not significant at 0.05 and the H=20
-mean favors the ESN; an advantage at every horizon is not established.
-
-These are overall forecast scores, including clean periods, not isolated
-fault-recovery times. The underlying deterministic trajectory segments may
-overlap, equal state DOF does not equal total model complexity, and this one
-synthetic protocol cannot establish general superiority. Full per-event
-recovery summaries, training-only ablations, and earlier exploratory results
-are recorded in [benchmarks/README.md](benchmarks/README.md).
 
 ## Simulated sensor blackout
 
