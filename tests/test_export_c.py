@@ -177,6 +177,16 @@ def test_export_rejects_unsupported_and_advanced_state(tmp_path):
         export_to_c(reservoir, healing, scaler, readout, tmp_path)
 
 
+def test_export_rejects_advance_gated_history_but_accepts_default(tmp_path):
+    reservoir, healing, scaler, readout = pipeline()
+    export_to_c(reservoir, healing, scaler, readout, tmp_path / "default")
+    assert (tmp_path / "default" / "fdprc_model.c").is_file()
+    advanced = HealingLayer(reservoir.psi, adaptive=True, advance_gated_history=True)
+    with pytest.raises(ValueError, match="C99 export support for advance_gated_history"):
+        export_to_c(reservoir, advanced, scaler, readout, tmp_path / "unsupported")
+    assert not (tmp_path / "unsupported").exists()
+
+
 @pytest.mark.parametrize("threshold", [0.0, 0.5])
 def test_export_is_strict_c99_and_has_no_heap_calls(tmp_path, threshold):
     compiler = shutil.which("gcc") or shutil.which("clang")

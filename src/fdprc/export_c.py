@@ -52,6 +52,8 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     if (type(healing) is not HealingLayer or not healing.adaptive
             or healing.reference.shape != reservoir.psi.shape):
         raise ValueError("requires an adaptive HealingLayer matching the reservoir")
+    if healing.advance_gated_history:
+        raise ValueError("C99 export support for advance_gated_history is not implemented yet")
     if (not np.isscalar(healing.input_step_threshold)
             or not np.isfinite(healing.input_step_threshold)
             or healing.input_step_threshold < 0):

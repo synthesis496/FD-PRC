@@ -36,9 +36,11 @@ EVALUATION_LENGTH = 300
 TOTAL = TRAIN_END + EVALUATION_LENGTH
 RECOVERY_ORIGINS = 60
 BASELINE = "fdprc_default"
+ADVANCED = "fdprc_advance_gated_history"
 EQUAL_DOF = "esn_64_real"
 MODELS = (
     BASELINE,
+    ADVANCED,
     "spectral_clock_alpha_0.5",
     "spectral_clock_alpha_1.0",
     "innovation_gate_fdprc",
@@ -165,7 +167,8 @@ def make_fd(kind, seed, threshold):
     else:
         reservoir = FDReservoir(**options)
     healer = HealingLayer(reservoir.psi, adaptive=True, warmup=50,
-                          flatline_window=3, input_step_threshold=threshold)
+                          flatline_window=3, input_step_threshold=threshold,
+                          advance_gated_history=(kind == ADVANCED))
     return reservoir, healer
 
 
@@ -226,7 +229,7 @@ def rolling_ar_features(values, lags=20):
 
 def all_forecasts(seed, clean_sensor, corrupted_sensor, threshold):
     forecasts = {}
-    for kind in (BASELINE, "spectral_clock_alpha_0.5",
+    for kind in (BASELINE, ADVANCED, "spectral_clock_alpha_0.5",
                  "spectral_clock_alpha_1.0"):
         features = reservoir_features(kind, seed, corrupted_sensor, threshold)
         forecasts[kind] = direct_forecasts(features, clean_sensor, TRAIN_END)
@@ -308,13 +311,13 @@ def summarize(trials):
 
 def print_summary(summary):
     print("\nMean per-fault NRMSE (lower is better)")
-    print("| Fault | H | FD-PRC | Spectral α=.5 | Spectral α=1 | Innovation gate | Clipped ESN 64-real | Median+AR |")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+    print("| Fault | H | FD-PRC | Advanced history | Spectral α=.5 | Spectral α=1 | Innovation gate | Clipped ESN 64-real | Median+AR |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for fault in FAULTS:
         for horizon in HORIZONS:
             values = summary[fault][str(horizon)]["mean_nrmse"]
-            print("| {} | {} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} |".format(
-                fault, horizon, values[BASELINE], values["spectral_clock_alpha_0.5"],
+            print("| {} | {} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} |".format(
+                fault, horizon, values[BASELINE], values[ADVANCED], values["spectral_clock_alpha_0.5"],
                 values["spectral_clock_alpha_1.0"], values["innovation_gate_fdprc"],
                 values[EQUAL_DOF], values["rolling_median_ar"]))
     print("\nH=20 paired mean differences (candidate minus comparator; lower is better)")
@@ -322,7 +325,7 @@ def print_summary(summary):
     print("|---|---|---:|---:|")
     for fault in FAULTS:
         paired = summary[fault]["20"]["paired_mean_differences"]
-        for model in ("spectral_clock_alpha_0.5", "spectral_clock_alpha_1.0",
+        for model in (ADVANCED, "spectral_clock_alpha_0.5", "spectral_clock_alpha_1.0",
                       "innovation_gate_fdprc", "rolling_median_ar"):
             print(f"| {fault} | {model} | "
                   f"{paired[f'{model}_minus_{BASELINE}']:+.4f} | "

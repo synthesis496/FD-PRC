@@ -229,6 +229,70 @@ def test_flatline_detection_is_disabled_by_default():
     assert not any(healing.flatline_history)
 
 
+def test_gated_history_default_is_exactly_legacy_behavior():
+    options = dict(adaptive=True, warmup=4, flatline_window=3)
+    original = HealingLayer(np.ones(4), **options)
+    explicit = HealingLayer(np.ones(4), advance_gated_history=False, **options)
+    values = np.r_[np.sin(np.arange(25) * 0.1), np.zeros(20),
+                   np.sin(np.arange(25, 45) * 0.1)]
+    for i, value in enumerate(values):
+        assert original.prepare_input(value, i) == explicit.prepare_input(value, i)
+        assert original.last_input_gate == explicit.last_input_gate
+    assert original._accepted_inputs == explicit._accepted_inputs
+
+
+@pytest.mark.parametrize("flat_value", [0.0, 0.75])
+def test_gated_history_advances_and_recovers_from_sustained_dropout(flat_value):
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=4,
+                           flatline_window=3, input_step_threshold=0.5,
+                           advance_gated_history=True)
+    for i, value in enumerate(np.linspace(0.1, 0.5, 12)):
+        healing.prepare_input(value, i)
+    values = [healing.prepare_input(flat_value, i) for i in range(12, 32)]
+    assert sum(healing.flatline_history[12:32]) >= 18
+    assert np.ptp(values[3:]) > 1e-4
+    assert np.isfinite(values).all()
+    assert max(abs(value - healing._gated_anchor) for value in values[4:]) <= 0.5 + 1e-12
+    assert len(healing._accepted_inputs) == 3
+    resumed = 0.4
+    recovered = healing.prepare_input(resumed, 32)
+    assert not healing.last_flatline
+    assert recovered == pytest.approx(resumed, abs=0.05)
+
+
+@pytest.mark.parametrize("length", [1, 2])
+def test_gated_history_does_not_change_isolated_spikes(length):
+    options = dict(adaptive=True, warmup=10, input_step_threshold=0.5)
+    default = HealingLayer(np.ones(4), **options)
+    advanced = HealingLayer(np.ones(4), advance_gated_history=True, **options)
+    inputs = [0.1 * np.sin(i * 0.1) for i in range(30)] + [15.] * length + [0.1, 0.15]
+    for i, value in enumerate(inputs):
+        assert advanced.prepare_input(value, i) == default.prepare_input(value, i)
+        assert advanced.last_input_gate == default.last_input_gate
+
+
+@pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+def test_gated_history_rejects_nonfinite_input_without_corrupting_history(invalid):
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=4,
+                           advance_gated_history=True)
+    for i, value in enumerate([0.0, 0.1, 0.2, 0.3]):
+        healing.prepare_input(value, i)
+    history = healing._accepted_inputs.copy()
+    with pytest.raises(ValueError, match="finite"):
+        healing.prepare_input(invalid, 4)
+    assert healing._accepted_inputs == history
+    assert np.isfinite(healing.prepare_input(0.4, 4))
+
+
+def test_gated_history_does_not_clamp_external_forecasts():
+    healing = HealingLayer(np.ones(4), adaptive=True, warmup=4, flatline_window=3,
+                           advance_gated_history=True)
+    for i in range(10):
+        healing.prepare_input(0.0, i, prediction=10.0)
+    assert healing.last_flatline
+    assert healing.last_input_value == pytest.approx(10.0)
+
+
 def test_flatline_substitution_reaches_reservoir_and_delay_features():
     signal = np.r_[0.5 + 0.1 * np.sin(np.arange(20)), np.zeros(15), 0.4]
     predictions = signal.copy()
@@ -303,6 +367,7 @@ def test_autonomous_seed_uses_sanitized_delay_features():
     {"flatline_window": 2.5}, {"flatline_tolerance": -1},
     {"flatline_tolerance": np.nan},
     {"input_step_threshold": -1}, {"input_step_threshold": np.nan},
+    {"advance_gated_history": 1}, {"advance_gated_history": True},
 ])
 def test_invalid_adaptive_configuration(kwargs):
     with pytest.raises(ValueError):
