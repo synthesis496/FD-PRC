@@ -1,5 +1,5 @@
 import numpy as np
-from .reservoir import IDENTITY_HEAL
+from .reservoir import FIB_CACHE, IDENTITY_HEAL
 
 
 _FEATURE_EPS = 1e-8
@@ -134,9 +134,25 @@ def _input_features(accepted_inputs, last_index=None):
     return np.column_stack((input_features, cross_features))
 
 
+def _symmetric_fibonacci_window(inputs, radius):
+    """Average available samples at the center and paired Fibonacci offsets."""
+    total = inputs.copy()
+    counts = np.ones(len(inputs))
+    for offset in np.unique(FIB_CACHE):
+        if offset > radius or offset >= len(inputs):
+            break
+        offset = int(offset)
+        total[offset:] += inputs[:-offset]
+        total[:-offset] += inputs[offset:]
+        counts[offset:] += 1
+        counts[:-offset] += 1
+    return total / counts
+
+
 def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
             standardize=True, input_predictions=None, forecaster=None,
-            flatline_damping=None):
+            flatline_damping=None, buffered=False, symmetric_fib_window=False,
+            window_radius=13):
     """Collect compact U_Fold + Mirror-cancelled observables and bilinear delays.
 
     Produces a tight 46-dimensional feature representation:
@@ -144,8 +160,9 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     - 10 causal input delays
     - 4 multi-scale Fibonacci bilinear cross-terms u(t-F_a)*u(t-F_b)
 
-    Raw features at step t depend only on inputs up to t. Standardization
-    statistics are chosen as follows, so test data can be kept out of them:
+    Without symmetric windowing, raw features at step t depend only on inputs
+    up to t. Standardization statistics are chosen as follows, so test data
+    can be kept out of them:
 
     - ``scaler``: a fitted ``FeatureScaler`` is applied as-is.
     - ``train_len``: statistics are fit on the first ``train_len`` rows only
@@ -163,6 +180,11 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     combined with ``input_predictions``. During a detected flatline,
     ``flatline_damping=d`` blends the forecast as ``d * new + (1 - d) * the
     forecast made at the start of the run``.
+
+    ``symmetric_fib_window=True`` requires ``buffered=True`` and averages
+    each input with available samples at positive and negative Fibonacci
+    offsets up to ``window_radius``. It uses future samples and is offline
+    only; split sequences before filtering to avoid crossing data boundaries.
     """
     if scaler is not None and train_len is not None:
         raise ValueError("pass either scaler or train_len, not both")
@@ -171,6 +193,19 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
     inputs = np.asarray(u_series, dtype=float)
     if inputs.ndim != 1 or not np.isfinite(inputs).all():
         raise ValueError("u_series must be a finite one-dimensional sequence")
+    if not isinstance(buffered, (bool, np.bool_)):
+        raise ValueError("buffered must be a boolean")
+    if not isinstance(symmetric_fib_window, (bool, np.bool_)):
+        raise ValueError("symmetric_fib_window must be a boolean")
+    if symmetric_fib_window:
+        if not buffered:
+            raise ValueError("symmetric_fib_window requires buffered=True")
+        if (isinstance(window_radius, (bool, np.bool_))
+                or not isinstance(window_radius, (int, np.integer)) or window_radius < 1):
+            raise ValueError("window_radius must be a positive integer")
+        if input_predictions is not None or forecaster is not None:
+            raise ValueError("symmetric_fib_window does not support input forecasts")
+        inputs = _symmetric_fibonacci_window(inputs, window_radius)
     if inputs.size == 0:
         return np.empty((0, 0), dtype=float)
     if flatline_damping is not None and (

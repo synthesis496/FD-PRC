@@ -25,6 +25,28 @@ is not itself a demonstration of a stationary quasiperiodic signal.
 The literal folded expression evaluates the envelope only on `[0,1)` and
 therefore has different behavior; it is not the implemented option.
 
+An alternative motivating spectral sum is
+`c(t) = Σ_{m=-K}^K φ^(-α|m|) cos(φ^m ω₀ t + θ_m)`. The opt-in
+`ExperimentalReservoir(spectral_clock=True)` uses deterministic `θ_m=0`,
+`K=6`, `α=1`, and `ω₀=1` by default, configurable via `clock_k`,
+`clock_alpha`, and `clock_omega`. Its implemented clock is
+`(1 + c(t)/Σ_m φ^(-α|m|))/2`, bounded in `[0,1]`. It replaces the
+Gaussian envelope, and the two options cannot be combined. In multi-timescale
+mode it uses the same drive modulation as the envelope. This finite numerical
+sum has persistent oscillatory components; it does not prove exact stationarity
+for every finite window, discrete sampling frequency, or parameter choice.
+
+The separate offline idea `T_Fib,sym(t) = T_Fib(t) + T_Fib(-t)` motivates
+an input window, not a change to the online clock. With
+`collect(..., buffered=True, symmetric_fib_window=True)`, the implementation
+averages each input with available samples at the unique offsets `±F_n`
+up to `window_radius` (default 13), including the center and renormalizing
+at boundaries. This explicitly uses future samples. Default collection and
+`step` remain causal; split data before windowing to avoid crossing training
+or evaluation boundaries. External or closed-loop forecasts are not supported
+in this mode. Legacy whole-series feature standardization can itself leak
+future statistics even without the window; use a fitted scaler or `train_len`.
+
 ## Mirror involution, folding and conservation
 
 For reflection `R S(x) = S(-x)` and constant C, define `M S = C - R S`.
@@ -57,6 +79,23 @@ Sensor shocks enter the driven strand and the explicit input-delay features;
 nonlinear dynamics, unequal disturbances and sensor drift are not guaranteed
 to cancel. See the controlled experiment in [RESULTS.md](../RESULTS.md#mirror-and-gaussian-envelope-shock-experiment).
 
+The motivating energy gate
+`E_Gated(t) = Σ_n δ(t-F_n T₀) G_n(E₁,E₂,...)` is not implemented as a
+delta train. The opt-in classical heuristic
+`ExperimentalReservoir(innovation_gate=True, gate_channels=N)` accepts a
+finite vector of N ≥ 2 sensor values in `step`, instead of a scalar. For
+channel `i`, with reference `r_i`, scale `s` and threshold `k`, it uses
+`w_i = sigmoid(k - |u_i-r_i|/s)`, `a_i = r_i + w_i(u_i-r_i)`, then updates
+`r_i ← r_i + η(a_i-r_i)`. The scalar mean of `a_i` is screened by any
+configured scalar healer and enters the primary update. The first vector
+initializes the references, and the weights are exposed as
+`last_channel_weights`. Defaults are `s=0.1`, `k=3`, and `η=0.01`;
+calibrate them in sensor units. This can suppress sufficiently large
+innovations, including some asymmetric drift, but can also suppress genuine
+signals and need not detect slow drift or a first-sample shock. It does not
+establish cancellation of arbitrary perturbations. `collect` remains a
+scalar-input API; use vector `step` directly for this gate.
+
 The even unimodular lattice D₁₆⁺ is a distinct 16-dimensional construction:
 `D₁₆ = {z ∈ Z¹⁶ : Σ z_i even}` and
 `D₁₆⁺ = D₁₆ ∪ (D₁₆ + (1/2,...,1/2))`. It provides a possible symmetry
@@ -84,6 +123,23 @@ universal recovery or a unique steady state from this operator alone.
 `HealingLayer._qudit_jumps` numerically adds amplitudes 2→0, 3→1 and, when
 available, 4→0 in blocks, and the legacy healer mixes this result with a
 reference on Fibonacci steps. Its block size is inferred from the input
-length, so it is not necessarily five. Adaptive healing uses classical
+length, so it is not necessarily five. This array operation also zeros the
+source slots, so the Lindblad dark-state argument above does not directly
+describe its behavior. Adaptive healing uses classical
 innovation gates and reference updates. Neither path integrates a density
 matrix or implements the Lindblad equation or a physical qudit pump.
+
+The separate-channel motivation is a sum of independent relaxation channels
+from deviation slots to target references, rather than a coherent sum of
+operators. `HealingLayer(..., decoupled_healing=True, block_size=5)` implements
+a classical vector update on Fibonacci steps. In each explicit block of at
+least five components, for `(i,j)` in `(2,0), (3,1), (4,0)`, let
+`d_i = ψ_i - reference_i`. With the existing bounded jump gain `g`, it sets
+`ψ_i ← ψ_i - g d_i` and adds `g d_i` to `ψ_j`, followed by the existing
+reference contraction and normalization. Sources 2 and 4 therefore decay
+independently even when their transfers cancel. Extra block slots only receive
+the existing reference contraction. The reference is a fixed point of this
+new channel update, subject to normalization. This is a numerical heuristic,
+not Lindblad evolution, a physical qudit, or quantum error correction.
+Block size is required and must divide the state length; this mode cannot
+be combined with adaptive healing and is not supported by the C exporter.

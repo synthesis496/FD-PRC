@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from fdprc.data import FeatureScaler, collect, mackey_glass, narma10, sine_signal
 from fdprc.reservoir import FDReservoir
@@ -47,6 +48,25 @@ def test_collect_default_standardizes_over_whole_sequence():
     leaky = collect(FDReservoir(seed=2), signal)
     leaky_changed = collect(FDReservoir(seed=2), changed)
     assert not np.allclose(leaky[:80], leaky_changed[:80])
+
+
+def test_symmetric_fibonacci_window_is_buffered_only():
+    signal = np.zeros(40)
+    changed = signal.copy()
+    changed[22] = 10
+    online = collect(FDReservoir(seed=2), signal, standardize=False)
+    online_changed = collect(FDReservoir(seed=2), changed, standardize=False)
+    np.testing.assert_array_equal(online[:22], online_changed[:22])
+    with pytest.raises(ValueError, match="buffered"):
+        collect(FDReservoir(seed=2), changed, standardize=False, symmetric_fib_window=True)
+    windowed = collect(FDReservoir(seed=2), changed, standardize=False, buffered=True,
+                       symmetric_fib_window=True, window_radius=5)
+    # The future impulse at t=22 contributes at t=17, five samples earlier.
+    assert windowed[17, -14] == pytest.approx(10 / 9)
+    assert windowed[27, -14] == pytest.approx(10 / 9)
+    with pytest.raises(ValueError, match="forecasts"):
+        collect(FDReservoir(seed=2), signal, buffered=True, symmetric_fib_window=True,
+                input_predictions=signal)
 
 
 def test_feature_scaler_uses_only_fitted_statistics():

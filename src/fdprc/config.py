@@ -29,6 +29,8 @@ class HealingConfig:
     warmup: int = 30
     alpha: float = 0.02
     k: float = 10.0
+    decoupled_healing: bool = False
+    block_size: int | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,8 @@ def build_healing(reservoir: FDReservoir, cfg: ExperimentConfig = DEFAULT) -> He
         warmup=h.warmup,
         alpha=h.alpha,
         k=h.k,
+        decoupled_healing=h.decoupled_healing,
+        block_size=h.block_size,
     )
 
 

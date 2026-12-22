@@ -184,7 +184,7 @@ class FDReservoir:
         return 0.5 * (folded + folded[mirror_indices])
 
     def _structural_cancel(self, s):
-        """Apply (I + M) cancellation and remove the symmetric component."""
+        """Return S + M S; this is not zero for an arbitrary state."""
         return s + self._mirror_op(s)
 
     def _limit_cycle_map(self, z, t_self_similar):
