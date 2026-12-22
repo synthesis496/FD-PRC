@@ -49,11 +49,11 @@ def test_slow_drift_does_not_change_healer_gate_or_predictor():
         candidate.prepare_input(value, i)
         assert candidate.last_input_gate == baseline.last_input_gate
         assert candidate._accepted_inputs == baseline._accepted_inputs
-        if candidate.last_input_gate > 0:
+        if candidate.last_input_gate >= 0.5:
             assert candidate._drift_baseline == previous
 
 
-def test_slow_drift_freezes_even_for_partially_gated_inputs():
+def test_slow_drift_freezes_only_for_heavily_gated_inputs():
     healer = HealingLayer(np.ones(4), adaptive=True, slow_drift=True, warmup=2)
     healer.fit_slow_drift([0.0])
     healer.prepare_input(0.1, 0)
@@ -64,6 +64,10 @@ def test_slow_drift_freezes_even_for_partially_gated_inputs():
     previous = healer._drift_baseline
     healer.prepare_input(0.3, 2)
     assert 0 < healer.last_input_gate < 0.5
+    assert healer._drift_baseline != previous
+    previous = healer._drift_baseline
+    healer.prepare_input(2.0, 3)
+    assert healer.last_input_gate >= 0.5
     assert healer._drift_baseline == previous
 
 
