@@ -101,6 +101,81 @@ def test_smooth_fibonacci_envelope_and_multiscale_drive():
             ExperimentalReservoir(**{option: 1})
 
 
+def test_spectral_clock_has_persistent_bounded_variance():
+    spectral = ExperimentalReservoir(spectral_clock=True)
+    repeat = ExperimentalReservoir(spectral_clock=True)
+    smooth = ExperimentalReservoir(smooth_envelope=True)
+    variances = []
+    for start in (100_000, 1_000_000, 10_000_000):
+        samples = np.array([spectral._fib_time(t) for t in range(start, start + 2000)])
+        np.testing.assert_array_equal(
+            samples[:10], [repeat._fib_time(t) for t in range(start, start + 10)])
+        assert np.all((0 <= samples) & (samples <= 1))
+        variances.append(samples.var())
+        assert np.var([smooth._fib_time(t) for t in range(start, start + 2000)]) < 1e-8
+    assert min(variances) > 0.01
+    assert max(variances) / min(variances) < 1.1
+
+
+def test_spectral_clock_changes_multiscale_drive_and_validates_options():
+    spectral = ExperimentalReservoir(seed=4, multi_timescale=True, spectral_clock=True)
+    ordinary = ExperimentalReservoir(seed=4, multi_timescale=True)
+    for t, u in enumerate(np.linspace(-1, 1, 30)):
+        spectral.step(u, t)
+        ordinary.step(u, t)
+    assert not np.allclose(spectral.psi, ordinary.psi)
+    for options in ({"smooth_envelope": True}, {"clock_k": -1},
+                    {"clock_alpha": 0}, {"clock_omega": 0},
+                    {"clock_omega": 1e308}):
+        with pytest.raises(ValueError):
+            ExperimentalReservoir(spectral_clock=True, **options)
+    with pytest.raises(ValueError, match="phases"):
+        spectral._fib_time(float("inf"))
+
+
+def test_multichannel_gate_attenuates_shock_and_asymmetric_drift():
+    options = dict(seed=9, mirror_folding=True, multi_timescale=True)
+    gated = ExperimentalReservoir(**options, innovation_gate=True, gate_channels=2,
+                                  gate_scale=0.1)
+    ungated = ExperimentalReservoir(**options)
+    clean = ExperimentalReservoir(**options)
+    for t in range(10):
+        gated.step([0, 0], t)
+        ungated.step(0, t)
+        clean.step(0, t)
+    gated.step([5, 0], 10)
+    ungated.step(2.5, 10)
+    clean.step(0, 10)
+    assert gated.last_channel_weights[0] < 0.01
+    assert abs(gated.last_input_value) < 0.01
+    assert np.linalg.norm(gated.psi - clean.psi) < np.linalg.norm(ungated.psi - clean.psi)
+    for t in range(11, 31):
+        gated.step([0.2 * (t - 10), 0], t)
+    assert abs(gated.last_input_value) < 0.1
+    assert gated.last_channel_weights[0] < 0.01
+
+    p = np.arange(gated.dim, dtype=float)
+    m = gated._mirror_op(p)
+    e = np.linspace(-1, 1, gated.dim)
+    np.testing.assert_allclose(gated._couple_strands(p + e, m + e[::-1]),
+                               gated._couple_strands(p, m))
+    assert not np.allclose(gated._couple_strands(p + e, m),
+                           gated._couple_strands(p, m))
+
+
+def test_multichannel_gate_requires_explicit_shape():
+    with pytest.raises(ValueError, match="gate_channels"):
+        ExperimentalReservoir(innovation_gate=True)
+    gated = ExperimentalReservoir(innovation_gate=True, gate_channels=2)
+    for value in ([1], [1, np.nan], 1):
+        with pytest.raises(ValueError, match="channels"):
+            gated.step(value, 0)
+    assert gated._gate_reference is None
+    gated.step([0, 0], 0)
+    gated.step([1e100, 0], 1)
+    assert abs(gated.last_input_value) < 1e-10
+
+
 @pytest.mark.parametrize("options", [{}, {"multi_timescale": True},
                                      {"multi_timescale": True, "complex_modes": True}])
 def test_experimental_defaults_match_core(options):

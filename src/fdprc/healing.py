@@ -21,9 +21,26 @@ class HealingLayer:
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
                  warmup=30, alpha=0.02, k=10.0, flatline_window=0,
-                 flatline_tolerance=1e-6, input_step_threshold=0.0):
+                 flatline_tolerance=1e-6, input_step_threshold=0.0,
+                 decoupled_healing=False, block_size=None):
         if not isinstance(adaptive, (bool, np.bool_)):
             raise ValueError("adaptive must be a boolean")
+        if not isinstance(decoupled_healing, (bool, np.bool_)):
+            raise ValueError("decoupled_healing must be a boolean")
+        if decoupled_healing:
+            if adaptive:
+                raise ValueError("decoupled_healing is not supported with adaptive healing")
+            if (isinstance(block_size, (bool, np.bool_))
+                    or not isinstance(block_size, (int, np.integer)) or block_size < 5):
+                raise ValueError("decoupled_healing requires an explicit block_size of at least 5")
+            initial = np.asarray(initial_psi)
+            if (initial.ndim != 1 or initial.size == 0 or initial.size % block_size
+                    or not np.isfinite(initial).all()
+                    or not np.isfinite(np.linalg.norm(initial))
+                    or np.linalg.norm(initial) < 1e-12):
+                raise ValueError("initial_psi must be finite, nonzero, and contain complete blocks")
+            if not np.isfinite(e_omni) or e_omni < 0:
+                raise ValueError("e_omni must be finite and non-negative")
         if not np.isfinite(gamma_heal) or gamma_heal < 0:
             raise ValueError("gamma_heal must be finite and non-negative")
         if not np.isfinite(anomaly_threshold) or anomaly_threshold <= 0:
@@ -50,6 +67,8 @@ class HealingLayer:
         self.a = a
         self.beta = beta
         self.adaptive = bool(adaptive)
+        self.decoupled_healing = bool(decoupled_healing)
+        self.block_size = int(block_size) if decoupled_healing else None
         self.anomaly_threshold = float(anomaly_threshold)
         self.warmup = int(warmup)
         self.alpha = float(alpha)
@@ -221,7 +240,7 @@ class HealingLayer:
         return gate * (1.0 - folded)
 
     def _limit_cycle(self, z, t_idx):
-        # T(z) = exp((a+i beta) z), bounded to the stable unit limit cycle.
+        # Stabilize the real exponent to avoid overflow.
         z = np.asarray(z, dtype=complex)
         exponent = (self.a + 1j * self.beta) * z
         exponent -= np.real(exponent).max(initial=0.0)
@@ -246,6 +265,17 @@ class HealingLayer:
             blocks[:, 4] = 0.0
         return out
 
+    def _decoupled_jumps(self, psi, gain):
+        """Relax independent slot deviations and transfer them to reference slots."""
+        blocks = np.asarray(psi, dtype=complex).reshape(-1, self.block_size)
+        reference = self.reference.reshape(-1, self.block_size)
+        out = blocks.copy()
+        for source, target in ((2, 0), (3, 1), (4, 0)):
+            deviation = blocks[:, source] - reference[:, source]
+            out[:, source] -= gain * deviation
+            out[:, target] += gain * deviation
+        return out.reshape(-1)
+
     @staticmethod
     def _is_fibonacci_step(t_idx):
         """Test a nonnegative integer step against the cached Fibonacci sequence."""
@@ -262,6 +292,10 @@ class HealingLayer:
         psi = np.asarray(psi, dtype=complex)
         if psi.shape != self.reference.shape:
             raise ValueError("psi must have the same shape as the healing reference")
+        if self.decoupled_healing and (
+                not np.isfinite(psi).all() or not np.isfinite(np.linalg.norm(psi))
+                or np.linalg.norm(psi) < 1e-12):
+            raise ValueError("psi must be finite and nonzero")
         if self.adaptive:
             if not np.isfinite(psi).all() or np.linalg.norm(psi) < 1e-12:
                 raise ValueError("psi must be finite and nonzero")
@@ -271,14 +305,17 @@ class HealingLayer:
         alpha = float(np.clip(self.gamma_heal * self._fib_time(t_idx), 0.0, 1.0))
         evolved = psi
         if self._is_fibonacci_step(t_idx) and alpha > 0.0 and self.e_omni > 0.0:
-            # Apply an amplified, vectorized QuDit jump only at Fibonacci steps.
-            # The subsequent contraction is always relative to the reference, so
-            # the reference remains a fixed point even when jumps are enabled.
+            # Apply the selected numerical channel update on Fibonacci steps.
             jump_gain = min(0.5, 2.0 * alpha * float(self.e_omni))
-            evolved = psi + jump_gain * (self._qudit_jumps(psi) - psi)
+            if self.decoupled_healing:
+                evolved = self._decoupled_jumps(psi, jump_gain)
+            else:
+                evolved = psi + jump_gain * (self._qudit_jumps(psi) - psi)
 
         out = self.reference + (1.0 - alpha) * (evolved - self.reference)
         norm = np.linalg.norm(out)
         if not np.isfinite(norm) or norm < 1e-12:
+            if self.decoupled_healing:
+                raise ValueError("decoupled healing produced an invalid state")
             return self.reference.copy()
         return out / norm

@@ -11,6 +11,38 @@ def _oscillating_state(index):
     return np.asarray([np.cos(index * 0.08), np.sin(index * 0.08), 0.0], dtype=complex)
 
 
+def test_decoupled_healing_damps_antisymmetric_deviation():
+    reference = np.array([1., 0, 0, 0, 0])
+    state = reference.copy()
+    state[2], state[4] = 0.2, -0.2
+    state /= np.linalg.norm(state)
+    independent = HealingLayer(reference, decoupled_healing=True, block_size=5)
+    no_jumps = HealingLayer(reference, e_omni=0)
+    healed = independent.apply(state, 1)
+    baseline = no_jumps.apply(state, 1)
+    assert abs(healed[2] - healed[4]) < 0.9 * abs(baseline[2] - baseline[4])
+    np.testing.assert_allclose(independent.apply(reference, 1), reference)
+    # Independent slots decay even though their transfers to slot 0 cancel.
+    jump = independent._decoupled_jumps(state, 0.25)
+    assert abs(jump[2] - jump[4]) == pytest.approx(0.75 * abs(state[2] - state[4]))
+    assert jump[0] == pytest.approx(state[0])
+
+
+def test_decoupled_healing_requires_complete_explicit_blocks():
+    for options in ({}, {"block_size": 4}, {"block_size": 6},
+                    {"block_size": 5, "adaptive": True}):
+        with pytest.raises(ValueError):
+            HealingLayer(np.ones(5), decoupled_healing=True, **options)
+    healer = HealingLayer(np.ones(10), decoupled_healing=True, block_size=5)
+    assert healer.apply(np.ones(10), 1).shape == (10,)
+    with pytest.raises(ValueError, match="finite and nonzero"):
+        healer.apply(np.full(10, np.nan), 1)
+    from fdprc.config import ExperimentConfig, HealingConfig, build_healing
+    config = ExperimentConfig(healing=HealingConfig(decoupled_healing=True, block_size=5))
+    configured = build_healing(FDReservoir(n_qudits=2, d=5), config)
+    assert configured.decoupled_healing and configured.block_size == 5
+
+
 def test_adaptive_healing_preserves_clean_oscillation_and_tracks_manifold():
     initial = _oscillating_state(0)
     adaptive = HealingLayer(initial, adaptive=True)
