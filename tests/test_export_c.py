@@ -1,4 +1,5 @@
 from copy import deepcopy
+import ctypes
 from pathlib import Path
 import shutil
 import subprocess
@@ -155,6 +156,10 @@ def test_step_guard_matches_python_stream_and_reset(tmp_path, use_forecast,
 
 def test_export_rejects_unsupported_and_advanced_state(tmp_path):
     reservoir, healing, scaler, readout = pipeline()
+    healing.decoupled_healing = True
+    with pytest.raises(ValueError, match="decoupled_healing"):
+        export_to_c(reservoir, healing, scaler, readout, tmp_path)
+    healing.decoupled_healing = False
     for option in ("mirror_folding", "smooth_envelope"):
         unsupported = ExperimentalReservoir(multi_timescale=True, complex_modes=True, **{option: True})
         with pytest.raises(ValueError, match="32-component"):
@@ -177,22 +182,118 @@ def test_export_rejects_unsupported_and_advanced_state(tmp_path):
         export_to_c(reservoir, healing, scaler, readout, tmp_path)
 
 
-def test_export_rejects_advance_gated_history_but_accepts_default(tmp_path):
-    reservoir, healing, scaler, readout = pipeline()
-    export_to_c(reservoir, healing, scaler, readout, tmp_path / "default")
-    assert (tmp_path / "default" / "fdprc_model.c").is_file()
-    advanced = HealingLayer(reservoir.psi, adaptive=True, advance_gated_history=True)
-    with pytest.raises(ValueError, match="C99 export support for advance_gated_history"):
-        export_to_c(reservoir, advanced, scaler, readout, tmp_path / "unsupported")
-    assert not (tmp_path / "unsupported").exists()
+@pytest.mark.parametrize("kind", ["spike", "flatline", "slow_drift", "blackout"])
+@pytest.mark.parametrize("use_forecast", [False, True])
+def test_advance_gated_history_double_parity(tmp_path, kind, use_forecast):
+    if not (shutil.which("gcc") or shutil.which("clang")):
+        pytest.skip("C compiler unavailable")
+    reservoir, healing, scaler, readout = pipeline(
+        advance_gated_history=True, flatline_window=3, input_step_threshold=0.5)
+    forecast = RidgeReadout()
+    forecast.w = np.zeros(46)
+    forecast.bias = 0.1
+    kwargs = {"forecast_readout": forecast} if use_forecast else {}
+    export_to_c(reservoir, healing, scaler, readout, tmp_path, **kwargs)
+    t = np.arange(1000)
+    values = 0.25 * np.sin(t * 0.1) + 0.1 * np.sin(t * 0.023)
+    if kind == "spike":
+        values[700] += 3
+    elif kind == "flatline":
+        values[700:730] = values[699]
+    elif kind == "blackout":
+        values[700:730] = 0.0
+    else:
+        values[700:780] += np.linspace(0, 0.5, 80)
+    opts = {"forecaster": (scaler, forecast)} if use_forecast else {}
+    py_healing = deepcopy(healing)
+    raw = collect(deepcopy(reservoir), values, heal=py_healing,
+                  standardize=False, **opts)
+    expected = readout.predict(scaler.transform(raw))
+    runner = CRunner(tmp_path)
+    actual = runner.process_double(values)
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-7)
+    if kind in ("flatline", "blackout"):
+        assert sum(py_healing.flatline_history[700:730]) >= 27
+    runner.reset()
+    chunked = np.concatenate((runner.process_double(values[:710]),
+                              [runner.step_double(values[710])],
+                              runner.process_double(values[711:])))
+    np.testing.assert_array_equal(chunked, actual)
+    for bad in (np.nan, np.inf, -np.inf):
+        assert np.isnan(runner.library.fdprc_step_double(runner._state_pointer, bad))
+        with pytest.raises(ValueError, match="finite"):
+            runner.step_double(bad)
+    runner.reset()
+    ctypes.cast(runner._state_pointer, ctypes.POINTER(ctypes.c_double))[0] = np.nan
+    assert np.isnan(runner.library.fdprc_step_double(runner._state_pointer, 0.1))
 
 
-@pytest.mark.parametrize("threshold", [0.0, 0.5])
-def test_export_is_strict_c99_and_has_no_heap_calls(tmp_path, threshold):
+def test_advance_gated_history_recovery_parity(tmp_path):
+    if not (shutil.which("gcc") or shutil.which("clang")):
+        pytest.skip("C compiler unavailable")
+    reservoir = FDReservoir(multi_timescale=True, complex_modes=True)
+    healing = HealingLayer(reservoir.psi, adaptive=True, warmup=4, flatline_window=3,
+                           input_step_threshold=0.5, advance_gated_history=True)
+    scaler = FeatureScaler(mean=np.zeros(46), std=np.ones(46))
+    readout = RidgeReadout()
+    readout.w = np.zeros(46)
+    readout.w[32] = 1.0
+    readout.bias = 0.0
+    values = np.r_[np.linspace(0.1, 0.5, 12), np.zeros(20), 0.4, 0.45, 0.5]
+    py_healing = deepcopy(healing)
+    raw = collect(deepcopy(reservoir), values, heal=py_healing, standardize=False)
+    assert py_healing.flatline_history[31] and not py_healing.flatline_history[32]
+    assert raw[32, 32] == pytest.approx(0.4)
+    assert np.ptp(raw[16:32, 32]) > 1e-4
+    export_to_c(reservoir, healing, scaler, readout, tmp_path, fast_tanh=False)
+    actual = CRunner(tmp_path).process_double(values)
+    np.testing.assert_allclose(actual, readout.predict(scaler.transform(raw)),
+                               rtol=0, atol=1e-7)
+
+
+@pytest.mark.parametrize("advance", [False, True])
+def test_state_and_rodata_budgets(tmp_path, advance):
+    compiler = shutil.which("gcc") or shutil.which("clang")
+    size = shutil.which("size")
+    if not compiler or not size:
+        pytest.skip("C compiler and size are required")
+    export_to_c(*pipeline(advance_gated_history=advance), tmp_path)
+    obj = tmp_path / "model.o"
+    subprocess.run([compiler, "-std=c99", "-Os", "-c",
+                    str(tmp_path / "fdprc_model.c"), "-o", str(obj)], check=True)
+    result = subprocess.run([size, "-A", str(obj)], capture_output=True,
+                            text=True, check=True).stdout
+    sections = [int(line.split()[1]) for line in result.splitlines()
+                if line.split() and (line.split()[0] == ".rodata"
+                                     or line.split()[0].startswith(".rodata."))]
+    assert sections and sum(sections) <= 24 * 1024
+    assert CRunner(tmp_path).state_size <= 2048
+
+
+def test_state_size_bound_fails_at_compile_time(tmp_path):
     compiler = shutil.which("gcc") or shutil.which("clang")
     if not compiler:
         pytest.skip("C compiler unavailable")
-    export_to_c(*pipeline(input_step_threshold=threshold), tmp_path)
+    reservoir = FDReservoir(multi_timescale=True, complex_modes=True, delay_taps=(256,))
+    healing = HealingLayer(reservoir.psi, adaptive=True)
+    scaler = FeatureScaler(mean=np.zeros(46), std=np.ones(46))
+    readout = RidgeReadout()
+    readout.w, readout.bias = np.zeros(46), 0.0
+    export_to_c(reservoir, healing, scaler, readout, tmp_path)
+    result = subprocess.run([compiler, "-std=c99", "-c", str(tmp_path / "fdprc_model.c"),
+                             "-o", str(tmp_path / "model.o")],
+                            capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "fdprc_state_size_check" in result.stderr
+
+
+@pytest.mark.parametrize("threshold", [0.0, 0.5])
+@pytest.mark.parametrize("advance", [False, True])
+def test_export_is_strict_c99_and_has_no_heap_calls(tmp_path, threshold, advance):
+    compiler = shutil.which("gcc") or shutil.which("clang")
+    if not compiler:
+        pytest.skip("C compiler unavailable")
+    export_to_c(*pipeline(input_step_threshold=threshold, advance_gated_history=advance), tmp_path)
     source = Path(tmp_path, "fdprc_model.c")
     subprocess.run([compiler, "-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror",
                     "-c", str(source), "-o", str(tmp_path / "model.o")], check=True)

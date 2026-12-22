@@ -24,19 +24,6 @@ static double fast_tanh(double x) {
 #define fast_tanh tanh
 #endif
 
-static void normalize(double *real, double *imag) {
-    double norm = 0.0, inverse;
-    int i;
-    for (i = 0; i < FD_DIM; ++i) norm += real[i]*real[i] + imag[i]*imag[i];
-    norm = sqrt(norm);
-    if (!isfinite(norm) || norm <= 1e-12) {
-        for (i = 0; i < FD_DIM; ++i) { real[i] = 1.0/sqrt(FD_DIM); imag[i] = 0.0; }
-    } else {
-        inverse = 1.0 / norm;
-        for (i = 0; i < FD_DIM; ++i) { real[i] *= inverse; imag[i] *= inverse; }
-    }
-}
-
 static int normalize_healed(double *real, double *imag) {
     double norm = 0.0, inverse;
     int i;
@@ -57,9 +44,9 @@ void fdprc_init(FDPRCState *s) {
     }
 }
 
-float fdprc_step(FDPRCState *s, float raw_input) {
+double fdprc_step_double(FDPRCState *s, double raw_input) {
     const double phi = 1.6180339887498948482;
-    double x = (double)raw_input, prediction, innovation, scale, threshold, gate;
+    double x = raw_input, prediction, innovation, scale, threshold, gate;
     double accepted, delta, variance, z, total, weight_sum, drive, distance;
     double state_scale, excess, strength, weight, fraction, folded, fib;
     double obs[96], f[46], sum, output;
@@ -68,6 +55,13 @@ float fdprc_step(FDPRCState *s, float raw_input) {
 #endif
     unsigned long long t = s->step;
     int i, j;
+#if ADVANCE_GATED_HISTORY
+    int current_flatline, local_prediction = 1;
+    double history_bound;
+#if FORECAST
+    local_prediction = (t == 0);
+#endif
+#endif
     if (!isfinite(x)) return NAN;
 #if FORECAST
     if (t > 0) prediction = s->forecast;
@@ -89,6 +83,13 @@ float fdprc_step(FDPRCState *s, float raw_input) {
         if (s->flat_count && fabs(x - s->flat_anchor) <= FLAT_TOL) s->flat_count++;
         else { s->flat_anchor = x; s->flat_count = 1; }
     }
+#if ADVANCE_GATED_HISTORY
+#if FLAT_WINDOW > 0
+    current_flatline = s->flat_count >= FLAT_WINDOW && s->input_observations >= WARMUP;
+#else
+    current_flatline = 0;
+#endif
+#endif
     innovation = fabs(x - prediction);
 #if FLAT_WINDOW > 0
     if (s->flat_count >= FLAT_WINDOW && s->input_observations >= WARMUP) {
@@ -119,12 +120,39 @@ float fdprc_step(FDPRCState *s, float raw_input) {
         }
 #endif
     }
+#if ADVANCE_GATED_HISTORY
+    history_bound = fmax(STEP_THRESHOLD,
+                         s->input_innov_mean + 3.0*fmax(sqrt(fmax(s->input_var, 0.0)), 0.02));
+    if (!current_flatline && s->was_flatline && s->gated_streak >= 3
+            && s->gated_anchor_valid && local_prediction && gate >= 0.5
+            && fabs(x - s->gated_anchor) <= history_bound) gate = 0.0;
+    s->was_flatline = current_flatline;
+    if (gate >= 0.5) {
+        if (s->gated_streak < 3) s->gated_streak++;
+    } else s->gated_streak = 0;
+    if (s->gated_streak >= 3 && local_prediction && s->gated_anchor_valid) {
+        if (s->accepted_count >= 2)
+            prediction = s->accepted[2] + 0.5*(s->accepted[2] - s->accepted[1]);
+        prediction = clamp(prediction, s->gated_anchor - history_bound,
+                           s->gated_anchor + history_bound);
+    }
+#endif
     accepted = x*(1.0-gate) + prediction*gate;
     if (gate < 0.5) {
         s->accepted[0] = s->accepted[1]; s->accepted[1] = s->accepted[2];
         s->accepted[2] = x;
         if (s->accepted_count < 3) s->accepted_count++;
+#if ADVANCE_GATED_HISTORY
+        s->gated_anchor = x; s->gated_anchor_valid = 1;
+#endif
     }
+#if ADVANCE_GATED_HISTORY
+    else if (s->gated_streak >= 3 && local_prediction) {
+        s->accepted[0] = s->accepted[1]; s->accepted[1] = s->accepted[2];
+        s->accepted[2] = prediction;
+        if (s->accepted_count < 3) s->accepted_count++;
+    }
+#endif
     s->input_count++;
     delta = accepted - s->input_mean;
     s->input_mean += delta / s->input_count;
@@ -184,7 +212,7 @@ float fdprc_step(FDPRCState *s, float raw_input) {
             s->ref_imag[i] += weight*(s->imag[i]-s->ref_imag[i]);
         }
     }
-    normalize(s->real, s->imag);
+    if (!normalize_healed(s->real, s->imag)) return NAN;
     for (i = 0; i < FD_DIM; ++i) {
         double r = s->real[i]*sqrt(FD_DIM), im = s->imag[i]*sqrt(FD_DIM);
         obs[i] = r; obs[32+i] = im; obs[64+i] = r*r+im*im;
@@ -218,12 +246,21 @@ float fdprc_step(FDPRCState *s, float raw_input) {
 #endif
     output = sum + READOUT_BIAS;
     s->step++;
-    return (float)output;
+    return output;
+}
+
+float fdprc_step(FDPRCState *s, float raw_input) {
+    return (float)fdprc_step_double(s, (double)raw_input);
 }
 
 void fdprc_process(FDPRCState *s, const float *input, float *output, unsigned long n) {
     unsigned long i;
     for (i = 0; i < n; ++i) output[i] = fdprc_step(s, input[i]);
+}
+
+void fdprc_process_double(FDPRCState *s, const double *input, double *output, unsigned long n) {
+    unsigned long i;
+    for (i = 0; i < n; ++i) output[i] = fdprc_step_double(s, input[i]);
 }
 
 unsigned long fdprc_state_size(void) { return (unsigned long)sizeof(FDPRCState); }
