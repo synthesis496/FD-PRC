@@ -28,6 +28,15 @@ Run these checks automatically for host builds with both GCC and Clang:
    `slow_drift`, and `blackout`, assert that the maximum absolute difference
    is at most `1e-7`; report the maximum for each fault and overall.
 
+For the measured GCC 13.3.0 C99 size-optimized (`-Os`) build, `.rodata`
+plus `.rodata.*` totaled **24,464 bytes**, leaving **112 bytes** under the
+24,576-byte limit. `sizeof(FDPRCState)` was **1,360 bytes** with
+`advance_gated_history=False` and **1,384 bytes** with it enabled. The
+same model compiled with `-O3` (currently used by `CRunner`) totaled
+**25,040 bytes**, or **464 bytes over** the limit. Use `-Os`, not `-O3`,
+for this footprint verification, and remeasure each generated model and
+compiler: these are host-specific measurements, not guarantees.
+
 The state, allocation, and object-constant limits apply to the C99 library;
 Python is not required to avoid Python-managed allocations. The parity bound
 is a host software target for the specified compilers and `double` arithmetic.

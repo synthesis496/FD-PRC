@@ -140,6 +140,15 @@ constants: measure `.rodata` plus `.rodata.*` for each build. For example,
 GCC `-Os` fits the tested model within 24 KiB; the runner's default `-O3`
 build can exceed it.
 
+`HealingLayer(adaptive=True, slow_drift=True)` is a Python-only numerical
+heuristic. Call `healer.fit_slow_drift(training_prefix)` on a fresh healer
+before processing; calibrate that prefix without held-out data. It subtracts
+the deviation of an EMA (rate 0.02) from the training mean after input
+gating, pausing the EMA for heavily gated and flatline-transition samples.
+The tracker uses two scalar state values, but can suppress genuine slow signal
+changes as well as drift. Python allocation-free execution is not guaranteed.
+`export_to_c` rejects this option until C99 support exists.
+
 ```python
 from copy import deepcopy
 import numpy as np

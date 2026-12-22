@@ -4,6 +4,61 @@ import numpy as np
 import pytest
 
 from fdprc import FDReservoir, HealingLayer, autonomous_predict
+
+
+def test_slow_drift_default_is_unchanged():
+    options = dict(adaptive=True, advance_gated_history=True, flatline_window=3)
+    implicit = HealingLayer(np.ones(4), **options)
+    explicit = HealingLayer(np.ones(4), slow_drift=False, **options)
+    for i, value in enumerate([0.0, 0.1, 0.3, 5.0, 0.3, 0.3, 0.3, 0.4]):
+        assert implicit.prepare_input(value, i) == explicit.prepare_input(value, i)
+
+
+def test_slow_drift_calibration_and_causality():
+    first = HealingLayer(np.ones(4), adaptive=True, slow_drift=True)
+    second = HealingLayer(np.ones(4), adaptive=True, slow_drift=True)
+    with pytest.raises(ValueError, match="fit_slow_drift"):
+        first.prepare_input(0.0, 0)
+    for bad in ([], [0.0, np.nan], [np.inf], [[1.0]]):
+        with pytest.raises(ValueError, match="training"):
+            first.fit_slow_drift(bad)
+    first.fit_slow_drift([0.0, 0.0])
+    second.fit_slow_drift([0.0, 0.0])
+    prefix = np.linspace(0.0, 0.2, 200)
+    a = [first.prepare_input(v, i) for i, v in enumerate(prefix)]
+    b = [second.prepare_input(v, i) for i, v in enumerate(prefix)]
+    assert a == b
+    assert a[-1] < prefix[-1]
+    with pytest.raises(ValueError, match="fresh"):
+        first.fit_slow_drift([0.0])
+    first.prepare_input(0.21, 200)
+    second.prepare_input(-0.2, 200)
+    assert a == b
+
+
+def test_slow_drift_does_not_change_healer_gate_or_predictor():
+    options = dict(adaptive=True, warmup=4, flatline_window=3,
+                   advance_gated_history=True, input_step_threshold=0.5)
+    baseline = HealingLayer(np.ones(4), **options)
+    candidate = HealingLayer(np.ones(4), slow_drift=True, **options)
+    candidate.fit_slow_drift([0.0, 0.1, -0.1])
+    values = list(np.sin(np.arange(20) * 0.1)) + [5.0] + [0.8] * 8 + [0.9]
+    for i, value in enumerate(values):
+        previous = candidate._drift_baseline
+        baseline.prepare_input(value, i)
+        candidate.prepare_input(value, i)
+        assert candidate.last_input_gate == baseline.last_input_gate
+        assert candidate._accepted_inputs == baseline._accepted_inputs
+        if candidate.last_input_gate >= 0.5:
+            assert candidate._drift_baseline == previous
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"slow_drift": 1}, {"slow_drift": True},
+])
+def test_invalid_slow_drift_options(kwargs):
+    with pytest.raises(ValueError):
+        HealingLayer(np.ones(4), **kwargs)
 from fdprc.data import collect
 
 

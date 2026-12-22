@@ -55,6 +55,8 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
         raise ValueError("requires an adaptive HealingLayer matching the reservoir")
     if healing.decoupled_healing:
         raise ValueError("C99 export does not support decoupled_healing")
+    if healing.slow_drift:
+        raise ValueError("C99 export does not support slow_drift")
     if (not np.isscalar(healing.input_step_threshold)
             or not np.isfinite(healing.input_step_threshold)
             or healing.input_step_threshold < 0):

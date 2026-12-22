@@ -37,10 +37,12 @@ TOTAL = TRAIN_END + EVALUATION_LENGTH
 RECOVERY_ORIGINS = 60
 BASELINE = "fdprc_default"
 ADVANCED = "fdprc_advance_gated_history"
+DRIFT = "fdprc_advance_gated_history_slow_drift"
 EQUAL_DOF = "esn_64_real"
 MODELS = (
     BASELINE,
     ADVANCED,
+    DRIFT,
     "spectral_clock_alpha_0.5",
     "spectral_clock_alpha_1.0",
     "innovation_gate_fdprc",
@@ -168,13 +170,16 @@ def make_fd(kind, seed, threshold):
         reservoir = FDReservoir(**options)
     healer = HealingLayer(reservoir.psi, adaptive=True, warmup=50,
                           flatline_window=3, input_step_threshold=threshold,
-                          advance_gated_history=(kind == ADVANCED))
+                          advance_gated_history=(kind in (ADVANCED, DRIFT)),
+                          slow_drift=(kind == DRIFT))
     return reservoir, healer
 
 
 def reservoir_features(kind, seed, values, threshold):
     """Run causal FD dynamics and build the export-compatible 46 features."""
     reservoir, healer = make_fd(kind, seed, threshold)
+    if kind == DRIFT:
+        healer.fit_slow_drift(values[:TRAIN_END])
     states = []
     accepted_inputs = np.empty_like(values)
     for index, value in enumerate(values):
@@ -229,7 +234,7 @@ def rolling_ar_features(values, lags=20):
 
 def all_forecasts(seed, clean_sensor, corrupted_sensor, threshold):
     forecasts = {}
-    for kind in (BASELINE, ADVANCED, "spectral_clock_alpha_0.5",
+    for kind in (BASELINE, ADVANCED, DRIFT, "spectral_clock_alpha_0.5",
                  "spectral_clock_alpha_1.0"):
         features = reservoir_features(kind, seed, corrupted_sensor, threshold)
         forecasts[kind] = direct_forecasts(features, clean_sensor, TRAIN_END)
@@ -302,6 +307,11 @@ def summarize(trials):
                         - trial["scores"][comparator][horizon]["nrmse"]
                         for trial in subset
                     ]))
+            paired[f"{DRIFT}_minus_{ADVANCED}"] = float(np.mean([
+                trial["scores"][DRIFT][horizon]["nrmse"]
+                - trial["scores"][ADVANCED][horizon]["nrmse"]
+                for trial in subset
+            ]))
             results[fault][str(horizon)] = {
                 "mean_nrmse": model_means,
                 "paired_mean_differences": paired,
@@ -311,13 +321,13 @@ def summarize(trials):
 
 def print_summary(summary):
     print("\nMean per-fault NRMSE (lower is better)")
-    print("| Fault | H | FD-PRC | Advanced history | Spectral α=.5 | Spectral α=1 | Innovation gate | Clipped ESN 64-real | Median+AR |")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("| Fault | H | FD-PRC | Advanced history | Slow drift | Spectral α=.5 | Spectral α=1 | Innovation gate | Clipped ESN 64-real | Median+AR |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for fault in FAULTS:
         for horizon in HORIZONS:
             values = summary[fault][str(horizon)]["mean_nrmse"]
-            print("| {} | {} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} |".format(
-                fault, horizon, values[BASELINE], values[ADVANCED], values["spectral_clock_alpha_0.5"],
+            print("| {} | {} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} | {:.4f} |".format(
+                fault, horizon, values[BASELINE], values[ADVANCED], values[DRIFT], values["spectral_clock_alpha_0.5"],
                 values["spectral_clock_alpha_1.0"], values["innovation_gate_fdprc"],
                 values[EQUAL_DOF], values["rolling_median_ar"]))
     print("\nH=20 paired mean differences (candidate minus comparator; lower is better)")
@@ -325,7 +335,7 @@ def print_summary(summary):
     print("|---|---|---:|---:|")
     for fault in FAULTS:
         paired = summary[fault]["20"]["paired_mean_differences"]
-        for model in (ADVANCED, "spectral_clock_alpha_0.5", "spectral_clock_alpha_1.0",
+        for model in (ADVANCED, DRIFT, "spectral_clock_alpha_0.5", "spectral_clock_alpha_1.0",
                       "innovation_gate_fdprc", "rolling_median_ar"):
             print(f"| {fault} | {model} | "
                   f"{paired[f'{model}_minus_{BASELINE}']:+.4f} | "
@@ -372,7 +382,8 @@ def main(argv=None):
             "nrmse_denominator": "clean training-target population standard deviation",
             "leakage_controls": (
                 "normalization, feature scalers, readouts, step guard, and innovation "
-                "gate scale/k/eta use training prefix only; all online filters are causal"
+                "gate scale/k/eta and drift reference use training prefix only; "
+                "all online filters are causal"
             ),
             "prior_h20_context": {
                 "fdprc": 0.4011,

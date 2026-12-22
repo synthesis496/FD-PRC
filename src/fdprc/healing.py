@@ -21,17 +21,23 @@ class HealingLayer:
     consecutive gated samples. On leaving a flatline it can accept a sample
     near the last ungated value. It does not alter externally supplied forecasts.
     The C exporter supports this option with adaptive healing.
+    ``slow_drift=True`` enables an experimental causal baseline subtraction;
+    call ``fit_slow_drift`` on a training-only prefix before streaming.
     """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
                  warmup=30, alpha=0.02, k=10.0, flatline_window=0,
                  flatline_tolerance=1e-6, input_step_threshold=0.0,
                  decoupled_healing=False, block_size=None,
-                 advance_gated_history=False):
+                 advance_gated_history=False, slow_drift=False):
         if not isinstance(adaptive, (bool, np.bool_)):
             raise ValueError("adaptive must be a boolean")
         if not isinstance(advance_gated_history, (bool, np.bool_)):
             raise ValueError("advance_gated_history must be a boolean")
+        if not isinstance(slow_drift, (bool, np.bool_)):
+            raise ValueError("slow_drift must be a boolean")
+        if slow_drift and not adaptive:
+            raise ValueError("slow_drift requires adaptive=True")
         if advance_gated_history and not adaptive:
             raise ValueError("advance_gated_history requires adaptive=True")
         if not isinstance(decoupled_healing, (bool, np.bool_)):
@@ -77,6 +83,9 @@ class HealingLayer:
         self.beta = beta
         self.adaptive = bool(adaptive)
         self.advance_gated_history = bool(advance_gated_history)
+        self.slow_drift = bool(slow_drift)
+        self._drift_reference = None
+        self._drift_baseline = None
         self._gated_streak = 0
         self._gated_anchor = None
         self.decoupled_healing = bool(decoupled_healing)
@@ -196,6 +205,8 @@ class HealingLayer:
         value = float(value)
         if not np.isfinite(value):
             raise ValueError("input must be finite")
+        if self.slow_drift and self._drift_reference is None:
+            raise ValueError("fit_slow_drift must be called before streaming")
         if not self.adaptive:
             self.last_input_value = value
             return value
@@ -255,7 +266,27 @@ class HealingLayer:
         elif self.advance_gated_history and self._gated_streak >= 3 and prediction is None:
             self._record_gated_history(predicted)
         self._pending_input = (t_idx, value, gate)
+        if self.slow_drift:
+            if gate < 0.5 and not was_flatline and not self.last_flatline:
+                self._drift_baseline += 0.02 * (accepted - self._drift_baseline)
+            return accepted - (self._drift_baseline - self._drift_reference)
         return self.last_input_value
+
+    def fit_slow_drift(self, training):
+        """Calibrate a fixed reference from a finite training-only prefix."""
+        if not self.slow_drift:
+            raise ValueError("fit_slow_drift requires slow_drift=True")
+        if self._input_observations or self.last_input_value is not None:
+            raise ValueError("fit_slow_drift requires a fresh healer")
+        values = np.asarray(training, dtype=float)
+        if values.ndim != 1 or not values.size or not np.isfinite(values).all():
+            raise ValueError("training must be a nonempty finite one-dimensional sequence")
+        mean = float(values.mean())
+        if not np.isfinite(mean):
+            raise ValueError("training mean must be finite")
+        self._drift_reference = mean
+        self._drift_baseline = mean
+        return self
 
     def _record_gated_history(self, value):
         if len(self._accepted_inputs) < 3:
