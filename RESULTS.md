@@ -22,6 +22,76 @@ H=5 and H=20 do not establish a fault-tolerance advantage, and H=10 has only lim
 
 See [the full multi-horizon protocol](#multi-horizon-fault-recovery) and [benchmark details](benchmarks/README.md).
 
+### Edge fault streaming: 30-seed comparison
+
+The deterministic edge-fault suite evaluates four injected faults only in the
+held-out segment; training-prefix normalization, thresholds, feature scaling,
+and readouts are fit without held-out data. The figures below are mean NRMSE
+across 30 seeds (lower is better). Paired deltas are advanced-history FD-PRC
+minus the stated comparator; negative values favor advanced-history FD-PRC.
+The clipped ESN has 64 real state coordinates. These are protocol-specific
+numerical measurements, not general performance guarantees.
+
+| Fault | H | Default FD-PRC | Advanced history | Clipped ESN (64 real) | Δ history − default | Δ history − ESN |
+|---|---:|---:|---:|---:|---:|---:|
+| spike | 1 | 0.1522 | 0.1522 | 0.1616 | +0.0000 | -0.0094 |
+| spike | 5 | 0.2351 | 0.2351 | 0.3917 | +0.0000 | -0.1566 |
+| spike | 10 | 0.2367 | 0.2367 | 0.5207 | +0.0000 | -0.2840 |
+| spike | 20 | 0.1650 | 0.1650 | 0.4373 | +0.0000 | -0.2723 |
+| flatline | 1 | 1.1153 | 0.8145 | 0.7957 | -0.3008 | +0.0188 |
+| flatline | 5 | 0.9437 | 0.7590 | 0.7552 | -0.1847 | +0.0038 |
+| flatline | 10 | 0.8278 | 0.7230 | 0.7346 | -0.1048 | -0.0116 |
+| flatline | 20 | 1.0184 | 0.7629 | 0.8508 | -0.2555 | -0.0879 |
+| slow_drift | 1 | 0.5480 | 0.5126 | 0.6114 | -0.0354 | -0.0987 |
+| slow_drift | 5 | 0.6343 | 0.6076 | 0.5673 | -0.0267 | +0.0403 |
+| slow_drift | 10 | 0.9368 | 0.9255 | 0.7357 | -0.0113 | +0.1898 |
+| slow_drift | 20 | 1.0591 | 1.0489 | 0.9193 | -0.0102 | +0.1296 |
+| blackout | 1 | 1.0399 | 0.6800 | 0.6101 | -0.3599 | +0.0699 |
+| blackout | 5 | 0.9297 | 0.7200 | 0.6688 | -0.2097 | +0.0512 |
+| blackout | 10 | 0.8686 | 0.7087 | 0.6955 | -0.1599 | +0.0132 |
+| blackout | 20 | 0.9474 | 0.6616 | 0.6669 | -0.2857 | -0.0053 |
+
+On seed 0, the advanced-history healer reduces the flatline H=20
+post-recovery error from **2.7767 to 0.3627**. This is a single-seed,
+protocol-specific diagnostic, not a population guarantee.
+
+#### Experimental slow-baseline ablations
+
+Both candidates add `slow_drift=True` to advanced-history FD-PRC. Entries are
+candidate mean NRMSE and its paired difference from advanced history (negative
+is better). The `gate >= 0.5` variant updates the baseline only below that
+gate. The stricter `gate != 0` variant freezes on any positive gate.
+
+| Fault | H | gate >= 0.5 mean | Δ vs history | gate != 0 mean | Δ vs history |
+|---|---:|---:|---:|---:|---:|
+| spike | 1 | 0.1437 | -0.0085 | 0.1554 | +0.0032 |
+| spike | 5 | 0.2321 | -0.0030 | 0.2388 | +0.0037 |
+| spike | 10 | 0.2598 | +0.0231 | 0.2436 | +0.0069 |
+| spike | 20 | 0.1905 | +0.0255 | 0.1764 | +0.0114 |
+| flatline | 1 | 0.8463 | +0.0318 | 0.8186 | +0.0041 |
+| flatline | 5 | 0.8076 | +0.0486 | 0.7709 | +0.0118 |
+| flatline | 10 | 0.8054 | +0.0823 | 0.7254 | +0.0023 |
+| flatline | 20 | 0.8451 | +0.0822 | 0.7851 | +0.0222 |
+| slow_drift | 1 | 0.5057 | -0.0069 | 0.5242 | +0.0116 |
+| slow_drift | 5 | 0.5891 | -0.0185 | 0.5999 | -0.0077 |
+| slow_drift | 10 | 0.8178 | -0.1076 | 0.9136 | -0.0119 |
+| slow_drift | 20 | 0.9401 | -0.1089 | 1.0681 | +0.0192 |
+| blackout | 1 | 0.6533 | -0.0268 | 0.6896 | +0.0096 |
+| blackout | 5 | 0.7294 | +0.0094 | 0.7328 | +0.0128 |
+| blackout | 10 | 0.7922 | +0.0835 | 0.7137 | +0.0050 |
+| blackout | 20 | 0.7942 | +0.1326 | 0.6767 | +0.0150 |
+
+Neither ablation meets the non-regression bar. The `gate >= 0.5` version
+improved slow-drift NRMSE across all four horizons:
+`H=1 -0.0069`, `H=5 -0.0185`, `H=10 -0.1076`, and `H=20 -0.1089`
+(paired mean differences versus advanced-history FD-PRC). It still failed the
+non-regression bar because it regressed non-drift faults: spike, flatline, and
+blackout. The strict `gate != 0` version additionally
+freezes after warmup because the sigmoid has positive tails even on ordinary
+inputs; it only improves slow-drift H=5 and H=10 and regresses elsewhere.
+Both remain Python-only experiments; `export_to_c` rejects `slow_drift=True`
+with `ValueError`, and this option is not promoted into C99.
+
 ### Ultra-Fast C99 Edge Engine
 
 On one shared AMD EPYC 9V74 host class, GCC 13.3 `-O3 -march=native`, Python 3.12.3, NumPy 2.5.5, and Numba 0.68.1, the medians of seven warmed inference runs were:
@@ -44,6 +114,17 @@ below 1e-6. This is a measurement on those streams, not a universal error
 guarantee. The 64-state ESN had lower flatline RMSE on this record.
 
 See [C99 edge export details](#c99-edge-export).
+
+For the standalone C99 footprint check, GCC 13.3.0 with C99 and `-Os`
+measured `sizeof(FDPRCState)` as **1,360 bytes** with
+`advance_gated_history=False` and **1,384 bytes** with it enabled; combined
+`.rodata + .rodata.*` was **24,464 bytes** (112 bytes below 24 KiB). The same
+model at `-O3` measured **25,040 bytes**, exceeding 24 KiB by 464 bytes.
+Footprint results depend on compiler flags and model constants; verify with
+`-Os` for this budget. Double-precision Python/C99 parity across the `spike`,
+`flatline`, `slow_drift`, and `blackout` streams had observed maximum absolute
+difference **1.3313e-10**. These measurements are specific to those builds
+and test streams.
 
 ## Historical & Exploratory Benchmarks
 

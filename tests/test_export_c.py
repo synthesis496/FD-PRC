@@ -22,6 +22,14 @@ def pipeline(seed=42, **healing_options):
     return reservoir, healing, scaler, readout
 
 
+def test_export_rejects_slow_drift(tmp_path):
+    reservoir, _, scaler, readout = pipeline()
+    healing = HealingLayer(reservoir.psi, adaptive=True, slow_drift=True)
+    healing.fit_slow_drift([0.0, 1.0])
+    with pytest.raises(ValueError, match="C99 export does not support slow_drift"):
+        export_to_c(reservoir, healing, scaler, readout, tmp_path)
+
+
 @pytest.mark.parametrize("seed,flatline_window", [(42, 3), (9, 0), (13, 5)])
 def test_compiled_stream_matches_python_and_resets(tmp_path, seed, flatline_window):
     if not (shutil.which("gcc") or shutil.which("clang")):

@@ -140,6 +140,24 @@ constants: measure `.rodata` plus `.rodata.*` for each build. For example,
 GCC `-Os` fits the tested model within 24 KiB; the runner's default `-O3`
 build can exceed it.
 
+The verified software-only core workflow is
+`FDReservoir(multi_timescale=True, complex_modes=True)` with
+`HealingLayer(..., adaptive=True, advance_gated_history=True)`, a training-fitted
+`FeatureScaler` and `RidgeReadout`, and `export_to_c`. The C99 path supports
+`advance_gated_history`; measured GCC 13.3.0 C99 `-Os` builds used
+`sizeof(FDPRCState)` of 1,360 bytes (flag off) / 1,384 bytes (on), and 24,464
+bytes of `.rodata + .rodata.*`. The same build at `-O3` measured 25,040 bytes,
+exceeding the 24 KiB target; footprint claims are compiler-flag-specific.
+
+`HealingLayer(adaptive=True, slow_drift=True)` remains a Python-only,
+experimental numerical heuristic, calibrated with
+`fit_slow_drift(training_prefix)` on training data only. It subtracts the
+deviation of an EMA (rate 0.02) from the training mean and freezes that baseline
+for gates of 0.5 or greater. On the 30-seed fault protocol it improved some
+slow-drift horizons, but regressed other horizons and non-drift fault cases;
+it has not met the non-regression bar and `export_to_c` rejects it with
+`ValueError`. This is not a generally validated drift correction.
+
 ```python
 from copy import deepcopy
 import numpy as np
@@ -151,7 +169,9 @@ from fdprc import (
 # x_train and y_train must be aligned training samples.
 x_train = np.asarray(x_train, dtype=np.float32)
 reservoir = FDReservoir(multi_timescale=True, complex_modes=True)
-healer = HealingLayer(reservoir.psi, adaptive=True)
+healer = HealingLayer(
+    reservoir.psi, adaptive=True, advance_gated_history=True,
+)
 raw_features = collect(
     deepcopy(reservoir), x_train, heal=deepcopy(healer), standardize=False,
 )
