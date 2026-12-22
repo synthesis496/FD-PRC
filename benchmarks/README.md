@@ -1,5 +1,35 @@
 # Fault-recovery benchmark
 
+## Memory-capacity replication
+
+Run the 30-seed paired comparison from the repository root:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python benchmarks/04_memory_capacity_replication.py --seeds 30 \
+  --output memory-capacity.json
+```
+
+Seeds are the integers `0..seeds-1`. Each seed is used for both model
+initializations and the shared Gaussian input. The fixed FD model has 32
+complex components (64 real coordinates), with `n_qudits=8`, `d=4`,
+`gamma=0.35`, `spectral_radius=0.95`, and complex multi-timescale dynamics.
+Its comparison is a 64-real-state tanh ESN with `rho=0.9` and causal step
+clipping. The clipping threshold is calibrated for each seed as the 0.999
+quantile of absolute differences in the first 70% of the Gaussian input; the
+clipped stream drives the ESN, while the original Gaussian signal remains the
+capacity target. Both use 40 lags, 2,600 samples, 100 washout samples, a 70/30
+chronological split, and ridge `alpha=1e-6`. There is no parameter tuning on
+these 30 seeds.
+
+The JSON contains each seed's model scores and paired differences, the
+summary means and population standard deviations (`ddof=0`), ratios of model
+means, and the complete protocol. The aggregate values are recorded in
+[`../RESULTS.md`](../RESULTS.md); the earlier tuned Figure 8 single-pair
+measurement is a separate protocol and is not part of this replication.
+
+## Fault-recovery benchmark
+
 Run the 30-seed benchmark from the repository root:
 
 ```bash

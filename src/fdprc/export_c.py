@@ -13,6 +13,8 @@ from .healing import HealingLayer
 from .readout import RidgeReadout
 from .reservoir import FDReservoir
 
+_OPT_LEVELS = ("-O3", "-O2", "-Os")
+
 
 def _array(name, values, ctype="double"):
     values = np.asarray(values).ravel()
@@ -168,17 +170,23 @@ unsigned long fdprc_state_size(void);
 class CRunner:
     """Compile and run the exported engine on the local host."""
 
-    def __init__(self, output_dir, compiler=None, native=False):
+    def __init__(self, output_dir, compiler=None, native=False, opt_level="-O3"):
+        if not isinstance(opt_level, str) or opt_level not in _OPT_LEVELS:
+            raise ValueError(f"opt_level must be one of {_OPT_LEVELS}")
         path = Path(output_dir).resolve()
         compiler = compiler or shutil.which("gcc") or shutil.which("clang")
         if not compiler:
             raise RuntimeError("gcc or clang is required to compile the C runner")
+        self._source_path = path / "fdprc_model.c"
+        self._compiler = compiler
+        self._native = native
+        self.opt_level = opt_level
         self._build_dir = tempfile.TemporaryDirectory(prefix="fdprc-c-")
         self.library_path = Path(self._build_dir.name) / "fdprc_model.so"
-        command = [compiler, "-std=c99", "-O3", "-fPIC", "-shared"]
+        command = [compiler, "-std=c99", opt_level, "-fPIC", "-shared"]
         if native:
             command.append("-march=native")
-        command += [str(path / "fdprc_model.c"), "-o", str(self.library_path), "-lm"]
+        command += [str(self._source_path), "-o", str(self.library_path), "-lm"]
         try:
             subprocess.run(command, check=True, capture_output=True, text=True)
         except subprocess.CalledProcessError as error:
@@ -206,6 +214,35 @@ class CRunner:
         self.state = AlignedState()
         self._state_pointer = ctypes.byref(self.state)
         self.reset()
+
+    def measure_rodata(self):
+        """Compile the generated source to an object and return read-only bytes."""
+        size = shutil.which("size")
+        if not size:
+            raise RuntimeError("the `size` utility is required to measure .rodata sections")
+        object_path = Path(self._build_dir.name) / "fdprc_model.o"
+        command = [self._compiler, "-std=c99", self.opt_level, "-c",
+                   str(self._source_path), "-o", str(object_path)]
+        if self._native:
+            command.append("-march=native")
+        try:
+            subprocess.run(command, check=True, capture_output=True, text=True)
+            result = subprocess.run([size, "-A", str(object_path)], check=True,
+                                    capture_output=True, text=True)
+        except subprocess.CalledProcessError as error:
+            detail = error.stderr.strip() or error.stdout.strip()
+            raise RuntimeError(f".rodata measurement failed:\n{detail}") from error
+        sections = []
+        for line in result.stdout.splitlines():
+            fields = line.split()
+            if fields and (fields[0] == ".rodata" or fields[0].startswith(".rodata.")):
+                try:
+                    sections.append(int(fields[1]))
+                except (IndexError, ValueError) as error:
+                    raise RuntimeError(f"could not parse `size -A` output: {line}") from error
+        if not sections:
+            raise RuntimeError("`size -A` reported no .rodata or .rodata.* sections")
+        return sum(sections)
 
     def reset(self):
         self.library.fdprc_init(self._state_pointer)

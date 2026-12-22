@@ -9,7 +9,7 @@
 
 **FD-PRC is a Python framework for numerical reservoir-computing experiments**, with Fibonacci-timed input conditioning, complex multi-timescale state dynamics, adaptive input/state healing, and a constrained standalone C99 streaming exporter. It is designed to make it practical to inspect reservoir dynamics, compare reproducible benchmarks, and deploy a supported trained model on a host or embedded target.
 
-> **At a glance:** the repository reports a 1.9× linear memory-capacity result in one equal-real-DOF seed pair, an exploratory fault-recovery comparison, and a 5.120 ms C99 host run for 10,000 samples. These are protocol-specific measurements—not general performance guarantees, physical-device results, or clinical evidence.
+> **At a glance:** an untuned 30-seed paired memory-capacity protocol reports a 1.83× mean linear and 1.74× mean quadratic capacity ratio for 32 complex FD components versus a 64-real-state ESN. The repository also reports exploratory fault-recovery comparisons and a 5.120 ms C99 host run for 10,000 samples. These are protocol-specific measurements—not general performance guarantees, physical-device results, or clinical evidence.
 
 ## What makes the project distinctive
 
@@ -70,7 +70,7 @@ predictions = readout.predict(features[split:-1])
 print(f"Test RMSE: {rmse(signal[split + 1:], predictions):.4f}")
 ```
 
-`collect(..., train_len=n)` fits its legacy standardization using only the training prefix. For explicit control, collect unscaled features with `standardize=False`, fit a `FeatureScaler` on training rows, and transform both training and evaluation rows with that scaler. Avoid fitting preprocessing on the full stream: whole-stream scaling is retained for compatibility but leaks held-out statistics.
+`collect(..., train_len=n)` fits its legacy standardization using only the training prefix. For explicit control, collect unscaled features with `standardize=False`, fit a `FeatureScaler` on training rows, and transform both training and evaluation rows with that scaler. Avoid fitting preprocessing on the full stream: `standardize=True` with no `train_len` or fitted `scaler` still uses the whole stream for backward compatibility, but now emits a `UserWarning` because it leaks held-out statistics.
 
 ## Core workflow
 
@@ -115,10 +115,22 @@ Results are tied to the seeds, data, hardware, and protocols recorded in [`RESUL
 
 | Experiment | Reported result | Qualification |
 |---|---|---|
-| **Memory capacity** | 32 complex components (64 real coordinates): linear/quadratic capacity **18.494 / 5.226**, compared with **9.724 / 3.480** for a 64-real-state ESN. | About 1.9× / 1.5× on one tuned seed pair; not a broad or independent replication. |
+| **Memory capacity** | Across 30 paired untuned seeds, mean linear/quadratic capacity was **18.436 / 5.964** for 32 complex components (64 real coordinates), versus **10.064 / 3.430** for a clipped 64-real-state ESN. | Mean ratios were 1.83× / 1.74×; exact mean ± population SD and paired differences are reported below and in [`RESULTS.md`](RESULTS.md). A previous tuned single seed pair measured 18.494 / 5.226 vs 9.724 / 3.480; protocols differ. |
 | **Multi-horizon fault recovery** | On the additional seeds 30–59, mean NRMSE was **0.4196 vs 0.4439** at H=5, **0.4224 vs 0.4844** at H=10, and **0.4011 vs 0.3595** at H=20 (FD-PRC vs clipped equal-DOF ESN). | Holm-adjusted p-values: 0.2669, 0.0444, and 0.2353. Only H=10 had limited statistical support; FD-PRC was worse at H=20. |
 | **C99 host inference** | **5.120 ms / 10,000 samples** versus **11.703 ms** for a 64-real-state Numba ESN; C/Python maximum absolute difference **2.97e-8**. | One AMD EPYC 9V74 host-class setup; not an MCU timing or a general speed guarantee. State is 1,360 bytes; the default interpolation table adds about 20 KiB of read-only constants. |
 | **ECG examples** | Both synthetic ECG and MIT-BIH-based scripts are provided. | The synthetic example is nonclinical. The MIT-BIH experiment uses one patient record with injected simulated faults and is not clinical validation. |
+
+The exact untuned 30-seed memory-capacity summary (seeds 0–29; population SD,
+paired difference = FD-PRC minus ESN, ratio = ratio of means) is:
+
+| Capacity | FD-PRC mean ± SD | ESN mean ± SD | Paired difference mean ± SD | Mean ratio |
+|---|---:|---:|---:|---:|
+| Linear | 18.436444 ± 1.159970 | 10.063512 ± 0.530197 | 8.372932 ± 1.269547 | 1.832009 |
+| Quadratic | 5.963583 ± 0.790235 | 3.430087 ± 0.307179 | 2.533496 ± 0.935733 | 1.738610 |
+
+This untuned replication is separate from the earlier tuned single seed pair
+(18.494 / 5.226 vs 9.724 / 3.480); see [`RESULTS.md`](RESULTS.md) for the
+protocol and limitations.
 
 The fault-recovery task predicts directly at each horizon while new observations continue to arrive; it is **not** a recursive autonomous H-step rollout. Statistical details, earlier seed results, ablations, and limitations are documented in [`benchmarks/README.md`](benchmarks/README.md) and [`RESULTS.md`](RESULTS.md).
 
@@ -136,17 +148,19 @@ The C99 exporter supports this option. `CRunner.step_double` and
 `CRunner.process_double` use double-precision input and output; the existing
 `step` and `process` retain their float32 interface.
 The host object-footprint budget depends on compiler options and model
-constants: measure `.rodata` plus `.rodata.*` for each build. For example,
-GCC `-Os` fits the tested model within 24 KiB; the runner's default `-O3`
-build can exceed it.
+constants: measure `.rodata` plus `.rodata.*` for each build. `CRunner` keeps
+`-O3` as its default and accepts only `-O3`, `-O2`, or `-Os`; for example,
+`CRunner("model", opt_level="-Os").measure_rodata()` compiles the generated
+source to an object and returns the combined read-only section size in bytes.
+The helper raises a clear `RuntimeError` if `size` is unavailable.
 
 The verified software-only core workflow is
 `FDReservoir(multi_timescale=True, complex_modes=True)` with
 `HealingLayer(..., adaptive=True, advance_gated_history=True)`, a training-fitted
 `FeatureScaler` and `RidgeReadout`, and `export_to_c`. The C99 path supports
 `advance_gated_history`; measured GCC 13.3.0 C99 `-Os` builds used
-`sizeof(FDPRCState)` of 1,360 bytes (flag off) / 1,384 bytes (on), and 24,464
-bytes of `.rodata + .rodata.*`. The same build at `-O3` measured 25,040 bytes,
+`sizeof(FDPRCState)` of 1,360 bytes (flag off) / 1,384 bytes (on), and 24,456
+bytes of `.rodata + .rodata.*`. The same build at `-O3` measured 25,032 bytes,
 exceeding the 24 KiB target; footprint claims are compiler-flag-specific.
 
 `HealingLayer(adaptive=True, slow_drift=True)` remains a Python-only,
@@ -219,6 +233,18 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 ```
 
 The default benchmark runs 30 seeds and 100,000 sign flips per comparison. Use its `--seeds` and `--permutations` options for a smaller smoke run; consult the benchmark README before interpreting reduced runs.
+
+To reproduce the paired memory-capacity results for seeds 0–29:
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python benchmarks/04_memory_capacity_replication.py --seeds 30 \
+  --output memory-capacity.json
+```
+
+The script uses identical seed values for both model initializations and
+Gaussian input streams; its JSON records per-seed scores, summary statistics,
+and the full protocol.
 
 ## Repository map
 

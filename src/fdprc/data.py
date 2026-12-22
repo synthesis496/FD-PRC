@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 from .reservoir import FIB_CACHE, IDENTITY_HEAL
 
@@ -208,6 +210,13 @@ def collect(fd, u_series, heal=IDENTITY_HEAL, train_len=None, scaler=None,
         inputs = _symmetric_fibonacci_window(inputs, window_radius)
     if inputs.size == 0:
         return np.empty((0, 0), dtype=float)
+    if standardize and train_len is None and scaler is None:
+        warnings.warn(
+            "whole-stream standardization leaks held-out statistics; use "
+            "train_len=<n> or standardize=False with a training-fitted FeatureScaler",
+            UserWarning,
+            stacklevel=2,
+        )
     if flatline_damping is not None and (
             forecaster is None or not 0.0 <= flatline_damping <= 1.0):
         raise ValueError("flatline_damping requires a forecaster and must be in [0, 1]")

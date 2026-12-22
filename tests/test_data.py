@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -7,7 +9,8 @@ from fdprc.reservoir import FDReservoir
 
 def test_signal_and_collected_reservoir_tensor_shapes_are_finite():
     signal = sine_signal(T=32, noise=0.1, seed=3)
-    features = collect(FDReservoir(seed=4), signal)
+    with pytest.warns(UserWarning, match="whole-stream standardization"):
+        features = collect(FDReservoir(seed=4), signal)
     assert signal.shape == (32,) 
     assert features.shape == (32, 46)
     assert np.isfinite(signal).all()
@@ -45,9 +48,22 @@ def test_collect_default_standardizes_over_whole_sequence():
     signal = sine_signal(T=120, noise=0.05, seed=1)
     changed = signal.copy()
     changed[80:] += 50.0
-    leaky = collect(FDReservoir(seed=2), signal)
-    leaky_changed = collect(FDReservoir(seed=2), changed)
+    with pytest.warns(UserWarning, match="whole-stream standardization"):
+        leaky = collect(FDReservoir(seed=2), signal)
+    with pytest.warns(UserWarning, match="whole-stream standardization"):
+        leaky_changed = collect(FDReservoir(seed=2), changed)
     assert not np.allclose(leaky[:80], leaky_changed[:80])
+
+
+def test_collect_warns_only_for_legacy_whole_stream_standardization():
+    signal = sine_signal(T=60, seed=3)
+    with pytest.warns(UserWarning, match="train_len=<n>"):
+        collect(FDReservoir(seed=4), signal)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        collect(FDReservoir(seed=4), signal, train_len=40)
+        collect(FDReservoir(seed=4), signal, standardize=False)
+    assert not caught
 
 
 def test_symmetric_fibonacci_window_is_buffered_only():
