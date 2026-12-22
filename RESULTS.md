@@ -2,11 +2,37 @@
 
 ## Proven Core Benchmarks
 
-### 2x Memory Capacity
+### Earlier tuned single-pair memory capacity
 
 A 32-complex-component, equal-DOF FD-PRC reservoir reached **linear/quadratic memory capacity of 18.494/5.226**, versus **9.724/3.480** for a 64-real-state ESN. This is a 1.9x linear and 1.5x quadratic advantage on one tuned Figure 8 seed pair; it is not a general guarantee. Parameters were tuned on this benchmark.
 
 See [the memory protocol and caveats](#multi-timescale-memory-and-stability) below.
+
+### Untuned 30-seed paired memory-capacity replication
+
+The reproducible run in `benchmarks/04_memory_capacity_replication.py`
+compares a 32-complex-component FD-PRC reservoir (64 real coordinates) with
+the tanh-clipped 64-real-state ESN. Each paired seed `0..29` initializes both
+models and generates their shared i.i.d. Gaussian input. Neither model is
+tuned on these seeds. Both use `max_lag=40`, `n_samples=2600`, `washout=100`,
+`train_fraction=0.7`, and ridge `alpha=1e-6`; the FD uses `n_qudits=8`,
+`d=4`, `gamma=0.35`, `spectral_radius=0.95`, `multi_timescale=True`, and
+`complex_modes=True`; the ESN uses `rho=0.9` and causal step clipping. For
+each seed, the clipping threshold is the 0.999 quantile of absolute input
+differences in the first 70% training prefix. The ESN's reservoir receives
+the clipped input, while the capacity targets remain the original Gaussian
+signal. Paired differences are FD minus ESN. Standard deviations are
+population SD (`ddof=0`); ratios are ratios of the two model means.
+
+| Capacity | FD-PRC mean ± SD | ESN mean ± SD | Paired FD − ESN mean ± SD | Mean ratio |
+|---|---:|---:|---:|---:|
+| Linear | 18.436444 ± 1.159970 | 10.063512 ± 0.530197 | 8.372932 ± 1.269547 | 1.832009 |
+| Quadratic | 5.963583 ± 0.790235 | 3.430087 ± 0.307179 | 2.533496 ± 0.935733 | 1.738610 |
+
+These are protocol-specific aggregate results from 30 paired initializations
+and inputs; they do not establish general superiority. The earlier tuned
+single-pair values above are retained for context and are a different
+measurement.
 
 ### Self-Healing Fault Tolerance
 
@@ -115,13 +141,14 @@ guarantee. The 64-state ESN had lower flatline RMSE on this record.
 
 See [C99 edge export details](#c99-edge-export).
 
-For the standalone C99 footprint check, GCC 13.3.0 with C99 and `-Os`
-measured `sizeof(FDPRCState)` as **1,360 bytes** with
+For the standalone C99 footprint check, GCC 13.3.0 and GNU `size` 2.42 with
+C99 and `-Os` measured `sizeof(FDPRCState)` as **1,360 bytes** with
 `advance_gated_history=False` and **1,384 bytes** with it enabled; combined
-`.rodata + .rodata.*` was **24,464 bytes** (112 bytes below 24 KiB). The same
-model at `-O3` measured **25,040 bytes**, exceeding 24 KiB by 464 bytes.
-Footprint results depend on compiler flags and model constants; verify with
-`-Os` for this budget. Double-precision Python/C99 parity across the `spike`,
+`.rodata + .rodata.*` was **24,456 bytes** (120 bytes below 24 KiB) for both
+settings. The same models at `-O3` measured **25,032 bytes** (456 bytes above
+24 KiB). Footprint results depend on compiler flags and model constants;
+`CRunner` defaults to `-O3` for backward compatibility and supports `-O2` and
+`-Os` as explicit alternatives. Double-precision Python/C99 parity across the `spike`,
 `flatline`, `slow_drift`, and `blackout` streams had observed maximum absolute
 difference **1.3313e-10**. These measurements are specific to those builds
 and test streams.

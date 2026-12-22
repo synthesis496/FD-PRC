@@ -266,16 +266,29 @@ def test_state_and_rodata_budgets(tmp_path, advance):
     if not compiler or not size:
         pytest.skip("C compiler and size are required")
     export_to_c(*pipeline(advance_gated_history=advance), tmp_path)
-    obj = tmp_path / "model.o"
-    subprocess.run([compiler, "-std=c99", "-Os", "-c",
-                    str(tmp_path / "fdprc_model.c"), "-o", str(obj)], check=True)
-    result = subprocess.run([size, "-A", str(obj)], capture_output=True,
-                            text=True, check=True).stdout
-    sections = [int(line.split()[1]) for line in result.splitlines()
-                if line.split() and (line.split()[0] == ".rodata"
-                                     or line.split()[0].startswith(".rodata."))]
-    assert sections and sum(sections) <= 24 * 1024
-    assert CRunner(tmp_path).state_size <= 2048
+    small = CRunner(tmp_path, opt_level="-Os")
+    optimized = CRunner(tmp_path)
+    assert small.measure_rodata() <= 24 * 1024
+    assert optimized.opt_level == "-O3"
+    assert optimized.measure_rodata() > 0
+    assert small.state_size <= 2048
+
+
+@pytest.mark.parametrize("opt_level", ["-O1", "-O0", "-Ofast", "O3", "", None])
+def test_runner_rejects_unsupported_optimization_levels(tmp_path, opt_level):
+    with pytest.raises(ValueError, match="opt_level"):
+        CRunner(tmp_path, opt_level=opt_level)
+
+
+def test_rodata_measurement_reports_missing_size_utility(tmp_path, monkeypatch):
+    if not (shutil.which("gcc") or shutil.which("clang")):
+        pytest.skip("C compiler unavailable")
+    export_to_c(*pipeline(), tmp_path)
+    runner = CRunner(tmp_path)
+    monkeypatch.setattr("fdprc.export_c.shutil.which",
+                        lambda name: None if name == "size" else shutil.which(name))
+    with pytest.raises(RuntimeError, match="`size` utility"):
+        runner.measure_rodata()
 
 
 def test_state_size_bound_fails_at_compile_time(tmp_path):
