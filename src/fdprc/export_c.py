@@ -41,6 +41,7 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     ``fast_tanh`` replaces the 46 feature ``tanh`` calls with a cubic-Hermite
     table (maximum error about 1e-10). It does not support external input
     forecasts or a previously advanced state.
+    Generated code offers both float and double streaming entry points.
     """
     if (type(reservoir) is not FDReservoir or reservoir.dim != 32
             or not reservoir.multi_timescale or not reservoir.complex_modes
@@ -52,8 +53,8 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
     if (type(healing) is not HealingLayer or not healing.adaptive
             or healing.reference.shape != reservoir.psi.shape):
         raise ValueError("requires an adaptive HealingLayer matching the reservoir")
-    if healing.advance_gated_history:
-        raise ValueError("C99 export support for advance_gated_history is not implemented yet")
+    if healing.decoupled_healing:
+        raise ValueError("C99 export does not support decoupled_healing")
     if (not np.isscalar(healing.input_step_threshold)
             or not np.isfinite(healing.input_step_threshold)
             or healing.input_step_threshold < 0):
@@ -130,6 +131,7 @@ def export_to_c(reservoir, healing, scaler, readout, output_dir, forecast_readou
 #define FD_DIM 32
 #define FD_TAPS {len(taps)}
 #define FD_HISTORY {max(taps) + 1}
+#define ADVANCE_GATED_HISTORY {int(healing.advance_gated_history)}
 typedef struct {{
     double real[FD_DIM], imag[FD_DIM], ref_real[FD_DIM], ref_imag[FD_DIM];
     double z_history[FD_HISTORY], delays[10], accepted[3];
@@ -138,10 +140,17 @@ typedef struct {{
     unsigned long long step, input_count, input_observations, state_observations;
     unsigned long long flat_count;
     int accepted_count;
+#if ADVANCE_GATED_HISTORY
+    double gated_anchor;
+    int gated_streak, gated_anchor_valid, was_flatline;
+#endif
 }} FDPRCState;
+typedef char fdprc_state_size_check[(sizeof(FDPRCState) <= 2048) ? 1 : -1];
 void fdprc_init(FDPRCState *state);
 float fdprc_step(FDPRCState *state, float raw_input);
 void fdprc_process(FDPRCState *state, const float *input, float *output, unsigned long n);
+double fdprc_step_double(FDPRCState *state, double raw_input);
+void fdprc_process_double(FDPRCState *state, const double *input, double *output, unsigned long n);
 unsigned long fdprc_state_size(void);
 #endif
 """
@@ -177,9 +186,15 @@ class CRunner:
         self.library.fdprc_init.argtypes = [ctypes.c_void_p]
         self.library.fdprc_step.argtypes = [ctypes.c_void_p, ctypes.c_float]
         self.library.fdprc_step.restype = ctypes.c_float
+        self.library.fdprc_step_double.argtypes = [ctypes.c_void_p, ctypes.c_double]
+        self.library.fdprc_step_double.restype = ctypes.c_double
         self.library.fdprc_process.argtypes = [
             ctypes.c_void_p, ctypes.POINTER(ctypes.c_float),
             ctypes.POINTER(ctypes.c_float), ctypes.c_ulong,
+        ]
+        self.library.fdprc_process_double.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_double),
+            ctypes.POINTER(ctypes.c_double), ctypes.c_ulong,
         ]
         self.state_size = self.library.fdprc_state_size()
         class AlignedState(ctypes.Union):
@@ -210,6 +225,28 @@ class CRunner:
         pointer = ctypes.POINTER(ctypes.c_float)
         self.library.fdprc_process(self._state_pointer, values.ctypes.data_as(pointer),
                                    output.ctypes.data_as(pointer), len(values))
+        if not np.isfinite(output).all():
+            raise FloatingPointError("C inference produced a non-finite result")
+        return output
+
+    def step_double(self, value):
+        """Advance using double-precision input and output."""
+        if not np.isscalar(value) or not np.isfinite(value):
+            raise ValueError("input must be finite")
+        result = float(self.library.fdprc_step_double(self._state_pointer, value))
+        if not np.isfinite(result):
+            raise FloatingPointError("C inference produced a non-finite result")
+        return result
+
+    def process_double(self, values):
+        """Process a one-dimensional double-precision stream."""
+        values = np.ascontiguousarray(values, dtype=np.float64)
+        if values.ndim != 1 or not np.isfinite(values).all():
+            raise ValueError("inputs must be a finite one-dimensional sequence")
+        output = np.empty_like(values)
+        pointer = ctypes.POINTER(ctypes.c_double)
+        self.library.fdprc_process_double(self._state_pointer, values.ctypes.data_as(pointer),
+                                          output.ctypes.data_as(pointer), len(values))
         if not np.isfinite(output).all():
             raise FloatingPointError("C inference produced a non-finite result")
         return output

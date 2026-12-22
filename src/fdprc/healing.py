@@ -20,7 +20,7 @@ class HealingLayer:
     ``advance_gated_history`` advances a bounded local predictor after three
     consecutive gated samples. On leaving a flatline it can accept a sample
     near the last ungated value. It does not alter externally supplied forecasts.
-    This Python-only option is not supported by the C exporter.
+    The C exporter supports this option with adaptive healing.
     """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,

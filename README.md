@@ -127,12 +127,18 @@ The fault-recovery task predicts directly at each horizon while new observations
 The exporter is intentionally narrower than the Python API. It supports a **fresh** 32-component `FDReservoir` configured with `multi_timescale=True` and `complex_modes=True`, no limit-cycle feedback, a fresh adaptive `HealingLayer`, a fitted 46-feature `FeatureScaler`, and a fitted scalar `RidgeReadout`. The optional forecast readout must also be scalar, fitted on 46 features, and share that scaler. External input forecasts and experimental reservoir variants are not exported.
 
 `HealingLayer(advance_gated_history=True, adaptive=True)` is an experimental
-Python-only heuristic. After three consecutive heavily gated local predictions,
+heuristic. After three consecutive heavily gated local predictions,
 it advances a three-sample history with a damped, bounded prediction; the first
 two gated samples retain legacy behavior. On exiting a flatline, a sample near
 the last ungated value can bypass an innovation alarm; this can mistake a
 nearby shock for recovery. Invalid non-finite inputs are rejected.
-The C99 exporter rejects this option because it is not implemented there.
+The C99 exporter supports this option. `CRunner.step_double` and
+`CRunner.process_double` use double-precision input and output; the existing
+`step` and `process` retain their float32 interface.
+The host object-footprint budget depends on compiler options and model
+constants: measure `.rodata` plus `.rodata.*` for each build. For example,
+GCC `-Os` fits the tested model within 24 KiB; the runner's default `-O3`
+build can exceed it.
 
 ```python
 from copy import deepcopy
