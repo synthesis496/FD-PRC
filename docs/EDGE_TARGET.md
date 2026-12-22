@@ -1,25 +1,36 @@
-# Edge-streaming target and promotion protocol
+# Host-side edge-streaming target and promotion protocol
 
-This specification defines a constrained, strictly causal deployment target.
-Its budgets and numerical agreement threshold are engineering acceptance
-targets, not measurements of every supported microcontroller.
+This specification applies strictly to the software implementation: the
+Python library and standalone C99 library compiled and tested on a host with
+GCC and Clang. It defines automated host-side acceptance checks only.
 
-## Resource and numerical targets
+## Host-side resource and numerical targets
 
 | Resource | Target |
 |---|---:|
-| Streaming mutable state | ≤ 2,048 bytes |
-| Existing `FDPRCState` baseline | 1,360 bytes |
-| Heap allocation during `step` | 0 bytes |
-| Flash / read-only constants | ≤ 24 KiB |
-| Python/C99 maximum absolute difference, double arithmetic | ≤ 1e-7 |
+| C99 `FDPRCState` | ≤ 2,048 bytes (`sizeof`; current baseline: 1,360 bytes) |
+| C99 heap allocation during `step` | 0 bytes |
+| C99 object-file read-only constants | `.rodata` ≤ 24 KiB |
+| Python/C99 maximum absolute difference (`double`) | ≤ 1e-7 |
 
-The state and flash targets apply to the complete deployed candidate, including
-its input gate and readout. Measure actual compiler layout and generated
-constants for each build. The numerical agreement target is measured on the
-same inputs and fitted parameters. MCUs without a native `double` FPU, such as
-the RP2040, may have materially different latency; measure runtime and numeric
-agreement on target hardware instead of inferring them from host results.
+Run these checks automatically for host builds with both GCC and Clang:
+
+1. **Compile-time state bound:** compile a C99 assertion in the translation
+   unit that sees `FDPRCState`, such as
+   `typedef char fdprc_state_size_check[(sizeof(FDPRCState) <= 2048) ? 1 : -1];`.
+   Compilation must fail if the state exceeds 2,048 bytes.
+2. **Object constant bound:** run `size -A` on the standalone C99 object and
+   sum `.rodata` and any `.rodata.*` sections; the sum must be at most
+   `24 * 1024` bytes. Check the actual object produced by each compiler.
+3. **Numerical parity:** replay identical training-fitted parameters and
+   identical deterministic inputs through Python and the standalone C99
+   library using `double` arithmetic. Across each of `spike`, `flatline`,
+   `slow_drift`, and `blackout`, assert that the maximum absolute difference
+   is at most `1e-7`; report the maximum for each fault and overall.
+
+The state, allocation, and object-constant limits apply to the C99 library;
+Python is not required to avoid Python-managed allocations. The parity bound
+is a host software target for the specified compilers and `double` arithmetic.
 
 ## Causal online contract
 
@@ -32,17 +43,17 @@ Fit every scaler, readout, innovation-gate parameter, and other threshold on
 the training prefix only. Freeze those parameters before evaluation. Any
 adaptive online state update must be causal and bounded; it must not recompute
 global statistics from the stream. Report the fit/evaluation boundary and the
-state and flash accounting with each candidate.
+state and object-file `.rodata` accounting with each candidate.
 
 ## Promotion rule: “win to enter C99”
 
 A candidate remains outside `export_to_c` unless a predeclared controlled
 benchmark demonstrates improved per-fault NRMSE across at least 30 paired
 seeds against **both** the current default FD-PRC baseline and an equal-real-DOF
-baseline, while meeting the RAM and flash budgets above. Report each fault
-separately, paired differences and uncertainty; do not promote based only on
-an aggregate score or a smoke run. Passing this rule is evidence for the
-specified protocol, not a universal robustness guarantee.
+baseline, while meeting the C99 state and `.rodata` budgets above. Report each
+fault separately, paired differences and uncertainty; do not promote based
+only on an aggregate score or a smoke run. Passing this rule is evidence for
+the specified protocol, not a universal robustness guarantee.
 
 ## Controlled fault-suite protocol
 
@@ -59,9 +70,10 @@ and in aggregate.
 The measured candidates are the exportable 32-complex-coordinate FD-PRC with
 adaptive healing, two opt-in spectral-clock variants, a causal innovation
 gate on FD-PRC, a 64-real-coordinate clipped ESN, and a causal rolling-median
-+ direct AR baseline. This is a Python experiment protocol, not an MCU
-resource measurement. The suite does not claim that any candidate meets the
-RAM/flash budgets until separately measured in its target C99 build.
++ direct AR baseline. This is a Python experiment protocol and does not by
+itself measure C99 state size, allocation, object constants, or parity.
+Candidates must pass the host-side checks above before they can be considered
+for C99 promotion.
 
 The prior controlled result on seeds 30–59 was H=20 NRMSE 0.4011 for tuned
 FD-PRC and 0.3595 for the clipped equal-DOF ESN. The edge suite reports its
@@ -69,5 +81,4 @@ own protocol-specific measurements and does not overwrite that result or
 change `RESULTS.md`.
 
 All results are protocol-specific numerical measurements on synthetic
-trajectories. They are not universal guarantees, physical-device results, or
-clinical claims.
+trajectories. They are not universal guarantees or clinical claims.
