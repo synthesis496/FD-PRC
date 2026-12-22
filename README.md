@@ -153,10 +153,14 @@ exceeding the 24 KiB target; footprint claims are compiler-flag-specific.
 experimental numerical heuristic, calibrated with
 `fit_slow_drift(training_prefix)` on training data only. It subtracts the
 deviation of an EMA (rate 0.02) from the training mean and freezes that baseline
-for gates of 0.5 or greater. On the 30-seed fault protocol it improved some
-slow-drift horizons, but regressed other horizons and non-drift fault cases;
-it has not met the non-regression bar and `export_to_c` rejects it with
-`ValueError`. This is not a generally validated drift correction.
+for gates of 0.5 or greater. On the 30-seed fault protocol, the `gate >= 0.5`
+ablation improved `slow_drift` at all four measured horizons (`H=1, 5, 10, 20`):
+paired mean differences versus advanced-history FD-PRC were
+`-0.0069, -0.0185, -0.1076, -0.1089`. It still failed the non-regression bar
+because it regressed on non-drift faults (`spike`, `flatline`, and `blackout`).
+`export_to_c` rejects this experimental option with `ValueError`; these
+protocol-specific measurements do not establish a generally validated drift
+correction.
 
 ```python
 from copy import deepcopy
