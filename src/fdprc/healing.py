@@ -267,7 +267,7 @@ class HealingLayer:
             self._record_gated_history(predicted)
         self._pending_input = (t_idx, value, gate)
         if self.slow_drift:
-            if gate < 0.5 and not was_flatline and not self.last_flatline:
+            if gate == 0.0 and not was_flatline and not self.last_flatline:
                 self._drift_baseline += 0.02 * (accepted - self._drift_baseline)
             return accepted - (self._drift_baseline - self._drift_reference)
         return self.last_input_value

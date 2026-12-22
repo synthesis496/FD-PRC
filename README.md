@@ -144,7 +144,9 @@ build can exceed it.
 heuristic. Call `healer.fit_slow_drift(training_prefix)` on a fresh healer
 before processing; calibrate that prefix without held-out data. It subtracts
 the deviation of an EMA (rate 0.02) from the training mean after input
-gating, pausing the EMA for heavily gated and flatline-transition samples.
+gating, pausing the EMA for any nonzero gate and flatline-transition samples.
+The sigmoid gate is positive after warmup even for ordinary inputs, so this
+strict rule normally freezes the EMA after warmup and cannot track later drift.
 The tracker uses two scalar state values, but can suppress genuine slow signal
 changes as well as drift. Python allocation-free execution is not guaranteed.
 `export_to_c` rejects this option until C99 support exists.
