@@ -82,8 +82,11 @@ gate. The stricter `gate != 0` variant freezes on any positive gate.
 | blackout | 20 | 0.7942 | +0.1326 | 0.6767 | +0.0150 |
 
 Neither ablation meets the non-regression bar. The `gate >= 0.5` version
-improves some slow-drift horizons, but regresses on other horizons and several
-spike/flatline/blackout scores. The strict `gate != 0` version additionally
+improved slow-drift NRMSE across all four horizons:
+`H=1 -0.0069`, `H=5 -0.0185`, `H=10 -0.1076`, and `H=20 -0.1089`
+(paired mean differences versus advanced-history FD-PRC). It still failed the
+non-regression bar because it regressed non-drift faults: spike, flatline, and
+blackout. The strict `gate != 0` version additionally
 freezes after warmup because the sigmoid has positive tails even on ordinary
 inputs; it only improves slow-drift H=5 and H=10 and regresses elsewhere.
 Both remain Python-only experiments; `export_to_c` rejects `slow_drift=True`
