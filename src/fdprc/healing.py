@@ -17,14 +17,23 @@ class HealingLayer:
     ``input_step_threshold``, when positive, also requires a sufficiently
     large change from the previous accepted input for an innovation alarm.
     It must be calibrated in the input's units using training data only.
+    ``advance_gated_history`` advances a bounded local predictor after three
+    consecutive gated samples. On leaving a flatline it can accept a sample
+    near the last ungated value. It does not alter externally supplied forecasts.
+    This Python-only option is not supported by the C exporter.
     """
     def __init__(self, initial_psi, gamma_heal=0.08, p=0.5, e_omni=1.0,
                  a=-0.05, beta=PHI, adaptive=False, anomaly_threshold=3.0,
                  warmup=30, alpha=0.02, k=10.0, flatline_window=0,
                  flatline_tolerance=1e-6, input_step_threshold=0.0,
-                 decoupled_healing=False, block_size=None):
+                 decoupled_healing=False, block_size=None,
+                 advance_gated_history=False):
         if not isinstance(adaptive, (bool, np.bool_)):
             raise ValueError("adaptive must be a boolean")
+        if not isinstance(advance_gated_history, (bool, np.bool_)):
+            raise ValueError("advance_gated_history must be a boolean")
+        if advance_gated_history and not adaptive:
+            raise ValueError("advance_gated_history requires adaptive=True")
         if not isinstance(decoupled_healing, (bool, np.bool_)):
             raise ValueError("decoupled_healing must be a boolean")
         if decoupled_healing:
@@ -67,6 +76,9 @@ class HealingLayer:
         self.a = a
         self.beta = beta
         self.adaptive = bool(adaptive)
+        self.advance_gated_history = bool(advance_gated_history)
+        self._gated_streak = 0
+        self._gated_anchor = None
         self.decoupled_healing = bool(decoupled_healing)
         self.block_size = int(block_size) if decoupled_healing else None
         self.anomaly_threshold = float(anomaly_threshold)
@@ -187,6 +199,7 @@ class HealingLayer:
         if not self.adaptive:
             self.last_input_value = value
             return value
+        was_flatline = self.last_flatline
         if self.flatline_window:
             if (self._flatline_anchor is not None
                     and abs(value - self._flatline_anchor) <= self.flatline_tolerance):
@@ -211,14 +224,50 @@ class HealingLayer:
             self.input_anomaly_count += 1
         else:
             gate = self._input_excess(value, t_idx, prediction)
+            if (self.advance_gated_history and prediction is None
+                    and was_flatline and self._gated_streak >= 3
+                    and self._gated_anchor is not None and gate >= 0.5
+                    and abs(value - self._gated_anchor) <= self._gated_history_bound()):
+                self.input_anomaly_count -= 1
+                self.last_input_anomaly = False
+                self.last_input_gate = gate = 0.0
         self.input_gate_history.append(gate)
         predicted = self.last_input_prediction
+        if self.advance_gated_history:
+            self._gated_streak = min(3, self._gated_streak + 1) if gate >= 0.5 else 0
+            if self._gated_streak >= 3 and prediction is None and self._gated_anchor is not None:
+                history = self._accepted_inputs
+                if len(history) >= 2:
+                    predicted = history[-1] + 0.5 * (history[-1] - history[-2])
+                bound = self._gated_history_bound()
+                predicted = max(self._gated_anchor - bound,
+                                min(self._gated_anchor + bound, predicted))
+                self.last_input_prediction = predicted
+                self.last_input_innovation = abs(value - predicted)
         accepted = value * (1.0 - gate) + predicted * gate
         self.last_input_value = accepted
         if gate < 0.5:
-            self._accepted_inputs.append(value)
+            if self.advance_gated_history:
+                self._gated_anchor = value
+                self._record_gated_history(value)
+            else:
+                self._accepted_inputs.append(value)
+        elif self.advance_gated_history and self._gated_streak >= 3 and prediction is None:
+            self._record_gated_history(predicted)
         self._pending_input = (t_idx, value, gate)
         return self.last_input_value
+
+    def _record_gated_history(self, value):
+        if len(self._accepted_inputs) < 3:
+            self._accepted_inputs.append(value)
+        else:
+            self._accepted_inputs[0] = self._accepted_inputs[1]
+            self._accepted_inputs[1] = self._accepted_inputs[2]
+            self._accepted_inputs[2] = value
+
+    def _gated_history_bound(self):
+        return max(self.input_step_threshold,
+                   self._input_mean + 3 * max(np.sqrt(max(self._input_var, 0.0)), 0.02))
 
     def apply_with_input(self, psi, t_idx, value):
         """Apply healing while screening the current raw sensor input."""
