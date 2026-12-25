@@ -109,6 +109,35 @@ prediction or supported C99 streaming export
 
 For timing equations, healing behavior, feature semantics, compatibility notes, and diagnostic definitions, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/THEORY.md`](docs/THEORY.md).
 
+### Python API notes
+
+The installed package exports these APIs from `fdprc`; the source files in
+`experimental/` are separate prototypes and are not part of that package.
+
+| API | Behavior and important options |
+|---|---|
+| `FDReservoir(...)` | Creates a stateful reservoir with `n_qudits * d` complex state values. The direct constructor defaults to 8 qudits, `d=4`, `gamma=0.35`, `beta=PHI`, `input_scale=0.25`, and `spectral_radius=0.95`. `multi_timescale`, `complex_modes`, and `limit_cycle_feedback` are opt-in; `complex_modes=True` requires `multi_timescale=True`. |
+| `FDReservoir.step(u, t_idx, dt=0.1, heal=...)` | Consumes one finite scalar input and returns the current reservoir observables. The reservoir and healer are stateful: use fresh instances or copies for independent sequences. |
+| `HealingLayer(initial_psi, ...)` | Defaults to legacy reference contraction. `adaptive=True` enables input-innovation screening and state-innovation healing; `flatline_window` and `input_step_threshold` add optional heuristics. `decoupled_healing` is a separate non-adaptive mode, and `slow_drift` is experimental and Python-only. |
+| `collect(reservoir, inputs, ...)` | Advances the supplied reservoir over a sequence and returns readout features. Its default 46 columns combine 32 compressed reservoir features with ten accepted-input delays and four delay products. `standardize=False` returns raw features; `train_len` or a fitted `FeatureScaler` applies training-only statistics. |
+| `RidgeReadout`, `HebbianReadout`, `ZeroShotReadout` | Fit linear prediction models. Ridge is batch regression with an intercept; Hebbian is supervised, one-pass normalized LMS; ZeroShot is a seeded random projection calibrated to target moments, not an error-minimizing fit. |
+| `autonomous_predict(...)` | Returns future scalar predictions by feeding predictions back as inputs. It works on copies of the reservoir and healer; pass the fitted `FeatureScaler` used during training when applicable. |
+| `sine_signal`, `mackey_glass`, `narma10` | Generate example numerical sequences. `rmse`, `mae`, `r2`, and `recovery_time` provide basic evaluation helpers. |
+| `compute_memory_capacity`, `compute_lyapunov_exponent`, `verify_echo_state_property` | Measure finite-stream memory, conditional divergence, and convergence from different initial states. These functions report empirical diagnostics for the supplied signal and settings, not general stability proofs. |
+| `ExperimentConfig` and builders | Frozen `ReservoirConfig`, `HealingConfig`, `ReadoutConfig`, and `DataConfig` objects compose an experiment. `build_reservoir` and `build_healing` create components; `build_readout` returns a function that fits ridge weights without an intercept. Configuration defaults are a separate profile: for example, `ReservoirConfig.gamma` is `0.15`, while `FDReservoir().gamma` is `0.35`. |
+| `FDNoFib`, `FDNoMirror`, `FDNoLimitCycle` | Reservoir ablation classes that disable the corresponding timing, mirror, or limit-cycle map behavior for comparisons. |
+
+Direct `step()` observables are not the same as the compact features returned by
+`collect()`: the latter compresses the reservoir output before adding input
+history. Raw feature collection is causal by default, but the default
+whole-stream standardization uses future statistics unless a training prefix or
+fitted scaler is supplied. The optional
+`symmetric_fib_window=True` requires `buffered=True` and uses future samples,
+so it is an offline operation; do not use it for online inference or across a
+training/evaluation boundary. For a full description of collection,
+standardization, forecasts, and feature alignment, see the `collect` notes in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
 ## Benchmarks and interpretation
 
 Results are tied to the seeds, data, hardware, and protocols recorded in [`RESULTS.md`](RESULTS.md). In particular, equal state degrees of freedom do not imply equal model complexity, and simulated faults do not reproduce the full behavior of physical sensors.
