@@ -269,6 +269,3 @@ and the full protocol.
 - **No medical claim.** ECG examples are demonstrations; the MIT-BIH-based experiment is not clinical validation or evidence of clinical utility.
 - **Deployment needs target testing.** Host C timings, memory footprints, and Python/C agreement do not predict performance on a microcontroller or other target.
 
-## Citation and license
-
-If you use FD-PRC, cite the metadata in [`CITATION.cff`](CITATION.cff). The project is distributed under [AGPL-3.0-or-later](LICENSE).
